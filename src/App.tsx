@@ -105,10 +105,17 @@ export default function App() {
   // activeCycle (SPayLater's billing cycle). Completing or resetting an
   // SPayLater cycle must never reset or reassign Budget data, so Budget is
   // keyed by the real calendar month instead of sharing SPayLater's cycle label.
-  const budgetMonth = React.useMemo(() => {
+  const currentMonthLabel = () => {
     const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
     const now = new Date();
     return `${MONTH_NAMES[now.getMonth()]} ${now.getFullYear()}`;
+  };
+  const [budgetMonth, setBudgetMonth] = useState(currentMonthLabel);
+  // The installed phone app is rarely closed, so re-check the month whenever it comes back to the foreground.
+  useEffect(() => {
+    const onVisible = () => { if (document.visibilityState === "visible") setBudgetMonth(currentMonthLabel()); };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, []);
 
   // Dynamic theme applier - also keeps the mobile browser/PWA status bar
@@ -869,9 +876,11 @@ export default function App() {
         <AnimatePresence mode="wait">
           <motion.div
             key={currentTab}
-            initial={{ opacity: 0, y: 5 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -5 }}
+            // Fade only: any transform here (even an identity one left after a slide) makes this
+            // div the containing block for the pages' position:fixed modals, so they open off-screen.
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
             transition={{ duration: 0.15 }}
             className="max-w-6xl mx-auto h-full"
           >

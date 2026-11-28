@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { motion, AnimatePresence } from "motion/react";
 import {
   Wallet,
@@ -21,11 +21,40 @@ import {
   ArrowRightLeft,
   X
 } from "lucide-react";
-import { MonthlyBudget, BudgetAllocation, BudgetExpense, SystemSettings, Customer, Purchase, Loan } from "../types";
+import { MonthlyBudget, BudgetAllocation, BudgetExpense, SystemSettings, Customer, Purchase, Loan, PayEntry } from "../types";
 import { api } from "../api";
 import { confirmDialog, notify } from "../dialogs";
 
 const DEFAULT_CATEGORIES = ["Work", "Personal", "House Bills", "Savings", "Dates"];
+
+const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+// "November 2026" -> sortable number (-1 if unparseable).
+const pad2 = (n: number) => String(n).padStart(2, "0");
+// Default semi-monthly cutoffs for a "November 2026" label: 1st-15th and 16th-end.
+const cutoffRanges = (label: string) => {
+  const key = monthKey(label);
+  if (key === -1) return [];
+  const y = Math.floor(key / 12), m = (key % 12) + 1;
+  const last = new Date(y, m, 0).getDate();
+  return [
+    { from: `${y}-${pad2(m)}-01`, to: `${y}-${pad2(m)}-15` },
+    { from: `${y}-${pad2(m)}-16`, to: `${y}-${pad2(m)}-${pad2(last)}` },
+  ];
+};
+const rangeLabel = (from: string, to: string) => {
+  const fmt = (d: string) => {
+    const [y, m, day] = d.split("-").map(Number);
+    return new Date(y, m - 1, day).toLocaleDateString("en-PH", { month: "short", day: "numeric" });
+  };
+  return from && to ? `${fmt(from)} – ${fmt(to)}` : "";
+};
+const sumPay = (entries?: PayEntry[]) => (entries || []).reduce((t, e) => t + e.amount, 0);
+
+const monthKey = (label: string) => {
+  const [name, year] = label.split(" ");
+  const idx = MONTH_NAMES.indexOf(name);
+  return idx === -1 || !Number(year) ? -1 : Number(year) * 12 + idx;
+};
 
 interface BudgetTrackerProps {
   settings: SystemSettings;
@@ -62,7 +91,7 @@ export default function BudgetTracker({
 
   // Selected or temp states for forms
   const [tempSalary, setTempSalary] = useState<string>("");
-  const [tempAdditional, setTempAdditional] = useState<string>("");
+  const [payRows, setPayRows] = useState<{ id: string; from: string; to: string; amount: string }[]>([]);
 
   const [selectedAlloc, setSelectedAlloc] = useState<BudgetAllocation | null>(null);
   const [allocCategory, setAllocCategory] = useState<string>("");
@@ -75,6 +104,9 @@ export default function BudgetTracker({
   const [expenseNotes, setExpenseNotes] = useState<string>("");
 
   const [rolloverSource, setRolloverSource] = useState<string>("");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyExpanded, setHistoryExpanded] = useState<string | null>(null);
+  const autoCopiedFor = useRef<string | null>(null);
 
   // Load budgets from backend
   const fetchBudgets = async () => {
@@ -109,20 +141,39 @@ export default function BudgetTracker({
   // Helper to open income editor
   const openIncomeModal = () => {
     setTempSalary(activeBudget.salary.toString());
-    // The form asks for the total received; OT is derived (stored in additionalIncome).
-    setTempAdditional((activeBudget.salary + activeBudget.additionalIncome).toString());
+    const saved = activeBudget.payEntries || [];
+    if (saved.length) {
+      setPayRows(saved.map(e => ({ ...e, amount: String(e.amount) })));
+    } else {
+      const ranges = cutoffRanges(budgetMonth);
+      // A month saved before pay entries existed keeps its old total as one full-month entry.
+      const legacyTotal = activeBudget.additionalIncome > 0 ? activeBudget.salary + activeBudget.additionalIncome : 0;
+      setPayRows(legacyTotal && ranges.length
+        ? [{ id: `payin-${Date.now()}`, from: ranges[0].from, to: ranges[1].to, amount: String(legacyTotal) }]
+        : ranges.map((r, i) => ({ id: `payin-${Date.now()}-${i}`, ...r, amount: "" })));
+    }
     setIncomeModalOpen(true);
   };
 
   // Handle saving income
   const handleSaveIncome = async (e: React.FormEvent) => {
     e.preventDefault();
+    const entries: PayEntry[] = payRows
+      .filter(r => Number(r.amount) > 0)
+      .map(r => ({ id: r.id, from: r.from, to: r.to, amount: Number(r.amount) }));
+    if (entries.some(r => !r.from || !r.to || r.from > r.to)) {
+      notify("Each payday needs a start date on or before its end date.", "error");
+      return;
+    }
+    const salary = Number(tempSalary) || 0;
     setIsSaving(true);
     try {
       const updated = await api.updateBudgetConfig({
         month: budgetMonth,
-        salary: Number(tempSalary) || 0,
-        additionalIncome: Math.max(0, (Number(tempAdditional) || 0) - (Number(tempSalary) || 0))
+        salary,
+        // OT = everything received above base salary (nothing received yet = no OT).
+        additionalIncome: Math.max(0, sumPay(entries) - salary),
+        payEntries: entries
       });
       // Update budgets list
       setBudgets(prev => {
@@ -280,6 +331,33 @@ export default function BudgetTracker({
     }
   };
 
+  const pastBudgets = useMemo(
+    () => budgets
+      .filter(b => monthKey(b.month) !== -1 && monthKey(b.month) < monthKey(budgetMonth))
+      .sort((a, b) => monthKey(b.month) - monthKey(a.month)),
+    [budgets, budgetMonth]
+  );
+
+  // New month with nothing saved yet: start it from the latest month that was set up
+  // (salary + categories, spending at 0). Never touches a month that already exists.
+  useEffect(() => {
+    if (loading || error || autoCopiedFor.current === budgetMonth) return;
+    if (budgets.some(b => b.month === budgetMonth)) return;
+    const source = pastBudgets.find(b => b.salary > 0 || b.allocations.length > 0);
+    if (!source) return;
+    autoCopiedFor.current = budgetMonth;
+    api.rolloverBudget({ sourceMonth: source.month, targetMonth: budgetMonth })
+      // OT differs every month: start the new month at base salary only.
+      .then(copied => copied.additionalIncome > 0
+        ? api.updateBudgetConfig({ month: budgetMonth, salary: copied.salary, additionalIncome: 0 })
+        : copied)
+      .then(updated => {
+        setBudgets(prev => prev.some(b => b.month === budgetMonth) ? prev : [...prev, updated]);
+        notify(`${budgetMonth} started with ${source.month}'s salary and categories`, "info");
+      })
+      .catch(() => { autoCopiedFor.current = null; });
+  }, [loading, error, budgets, budgetMonth, pastBudgets]);
+
   // Smart Sync Dues calculations
   // 1. Calculate SPayLater total bills due this billing cycle
   const activeCyclePurchases = useMemo(
@@ -422,7 +500,14 @@ export default function BudgetTracker({
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            onClick={() => { setHistoryExpanded(pastBudgets[0]?.month ?? null); setHistoryOpen(true); }}
+            className="inline-flex items-center justify-center px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm transition"
+          >
+            <Calendar className="w-3.5 h-3.5 mr-1.5 text-brand-500" />
+            Past months
+          </button>
           <button
             onClick={() => setRolloverModalOpen(true)}
             className="inline-flex items-center justify-center px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm transition"
@@ -483,6 +568,9 @@ export default function BudgetTracker({
               Base {settings.currency} {activeBudget.salary.toLocaleString()}
               {activeBudget.additionalIncome > 0 && (
                 <span className="text-emerald-600 dark:text-emerald-400 font-bold"> · OT +{settings.currency} {activeBudget.additionalIncome.toLocaleString()}</span>
+              )}
+              {!!activeBudget.payEntries?.length && (
+                <span className="block">Received {settings.currency} {sumPay(activeBudget.payEntries).toLocaleString()} · {activeBudget.payEntries.length} payday{activeBudget.payEntries.length > 1 ? "s" : ""}</span>
               )}
             </p>
           </div>
@@ -883,11 +971,11 @@ export default function BudgetTracker({
           <motion.div
             initial={{ opacity: 0, scale: 0.95 }}
             animate={{ opacity: 1, scale: 1 }}
-            className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800/80 rounded-2xl w-full max-w-sm overflow-hidden shadow-xl"
+            className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800/80 rounded-2xl w-full max-w-sm max-h-[90dvh] overflow-y-auto shadow-xl"
           >
             <div className="p-4 border-b border-slate-50 dark:border-slate-800 flex items-center justify-between">
-              <h4 className="font-bold text-slate-950 dark:text-white text-xs">Salary for {budgetMonth}</h4>
-              <button onClick={() => setIncomeModalOpen(false)} className="text-slate-400 hover:text-slate-600">
+              <h4 className="font-bold text-slate-950 dark:text-white text-base">Salary for {budgetMonth}</h4>
+              <button onClick={() => setIncomeModalOpen(false)} aria-label="Close" className="text-slate-400 hover:text-slate-600">
                 <X className="w-4 h-4" />
               </button>
             </div>
@@ -906,22 +994,63 @@ export default function BudgetTracker({
                 />
               </div>
 
-              <div>
-                <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                  Total pay received this month ({settings.currency})
-                </label>
-                <input
-                  type="number"
-                  value={tempAdditional}
-                  onChange={(e) => setTempAdditional(e.target.value)}
-                  placeholder="Salary + OT, as received"
-                  className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 dark:text-white focus:outline-none focus:ring-1 focus:ring-brand-500"
-                />
-                <p className="text-[11px] mt-1.5 text-slate-500 dark:text-slate-400">
-                  {(Number(tempAdditional) || 0) > (Number(tempSalary) || 0)
-                    ? <>OT / extra this month: <strong className="text-emerald-600 dark:text-emerald-400">{settings.currency} {((Number(tempAdditional) || 0) - (Number(tempSalary) || 0)).toLocaleString()}</strong></>
-                    : "Same as base salary means no OT this month."}
-                </p>
+              <div className="space-y-2.5">
+                <span className="block text-sm font-semibold text-slate-700 dark:text-slate-200">Pay received (per cutoff)</span>
+                {payRows.map((row, i) => {
+                  const update = (patch: Partial<typeof row>) => setPayRows(rows => rows.map(r => r.id === row.id ? { ...r, ...patch } : r));
+                  return (
+                    <div key={row.id} className="p-3 border border-slate-200 dark:border-slate-700 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">{rangeLabel(row.from, row.to) || `Payday ${i + 1}`}</span>
+                        {payRows.length > 1 && (
+                          <button type="button" onClick={() => setPayRows(rows => rows.filter(r => r.id !== row.id))} aria-label="Remove this payday" className="p-1 text-slate-500 hover:text-red-600">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <label className="text-xs text-slate-500 dark:text-slate-400">From
+                          <input type="date" value={row.from} onChange={(e) => update({ from: e.target.value })} className="mt-1 w-full px-2 py-2 border border-slate-200 dark:border-slate-700" />
+                        </label>
+                        <label className="text-xs text-slate-500 dark:text-slate-400">To
+                          <input type="date" value={row.to} onChange={(e) => update({ to: e.target.value })} className="mt-1 w-full px-2 py-2 border border-slate-200 dark:border-slate-700" />
+                        </label>
+                      </div>
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        value={row.amount}
+                        onChange={(e) => update({ amount: e.target.value })}
+                        placeholder={`Amount received (${settings.currency})`}
+                        aria-label={`Amount received for ${rangeLabel(row.from, row.to) || `payday ${i + 1}`}`}
+                        className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700"
+                      />
+                    </div>
+                  );
+                })}
+                <button
+                  type="button"
+                  onClick={() => setPayRows(rows => [...rows, { id: `payin-${Date.now()}`, from: rows[rows.length - 1]?.from || "", to: rows[rows.length - 1]?.to || "", amount: "" }])}
+                  className="w-full py-2.5 text-sm font-semibold text-brand-600 dark:text-brand-300 border border-dashed border-slate-300 dark:border-slate-600"
+                >
+                  + Add another payday (bonus, OT payout)
+                </button>
+                {(() => {
+                  const received = payRows.reduce((t, r) => t + (Number(r.amount) || 0), 0);
+                  const base = Number(tempSalary) || 0;
+                  return (
+                    <div className="p-3 bg-slate-50 dark:bg-slate-800/60 text-sm space-y-1">
+                      <div className="flex justify-between"><span className="text-slate-600 dark:text-slate-300">Total received</span><strong className="text-slate-900 dark:text-white">{settings.currency} {received.toLocaleString()}</strong></div>
+                      <div className="flex justify-between">
+                        <span className="text-slate-600 dark:text-slate-300">OT / extra</span>
+                        <strong className={received > base ? "text-emerald-700 dark:text-emerald-400" : "text-slate-500"}>{settings.currency} {Math.max(0, received - base).toLocaleString()}</strong>
+                      </div>
+                      {received > 0 && received < base && (
+                        <p className="text-slate-500 dark:text-slate-400">{settings.currency} {(base - received).toLocaleString()} of your base salary still to come.</p>
+                      )}
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="pt-2 flex justify-end gap-2 text-xs">
@@ -1137,6 +1266,94 @@ export default function BudgetTracker({
       )}
 
       {/* 4. Rollover / Reset Template Modal Overlay */}
+      {/* Past months history */}
+      {historyOpen && (
+        <div className="fixed inset-0 bg-slate-950/50 z-50 flex items-center justify-center p-4" onClick={() => setHistoryOpen(false)}>
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="history-title"
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800 w-full max-w-md max-h-[85dvh] flex flex-col"
+          >
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
+              <h4 id="history-title" className="text-lg font-bold text-slate-950 dark:text-white">Past months</h4>
+              <button onClick={() => setHistoryOpen(false)} aria-label="Close" className="p-2 text-slate-500 hover:text-slate-900 dark:hover:text-white">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <div className="overflow-y-auto p-4 space-y-3">
+              {pastBudgets.length === 0 ? (
+                <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">No past months yet. Once a new month starts, last month's totals will show here.</p>
+              ) : pastBudgets.map(b => {
+                const pay = b.salary + b.additionalIncome;
+                const spent = b.expenses.reduce((sum, x) => sum + x.amount, 0);
+                const left = pay - spent;
+                const open = historyExpanded === b.month;
+                return (
+                  <div key={b.id} className="border border-slate-200 dark:border-slate-700">
+                    <button
+                      onClick={() => setHistoryExpanded(open ? null : b.month)}
+                      aria-expanded={open}
+                      className="w-full p-3 text-left space-y-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-base font-bold text-slate-900 dark:text-slate-50">{b.month}</span>
+                        <ChevronRight className={`w-4 h-4 text-slate-500 transition-transform ${open ? "rotate-90" : ""}`} />
+                      </div>
+                      <div className="grid grid-cols-3 gap-2 text-sm">
+                        <div><span className="block text-slate-500 dark:text-slate-400">Pay</span><span className="font-bold text-slate-900 dark:text-slate-50">{settings.currency} {pay.toLocaleString()}</span></div>
+                        <div><span className="block text-slate-500 dark:text-slate-400">Spent</span><span className="font-bold text-slate-900 dark:text-slate-50">{settings.currency} {spent.toLocaleString()}</span></div>
+                        <div><span className="block text-slate-500 dark:text-slate-400">Left</span><span className={`font-bold ${left < 0 ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}`}>{settings.currency} {left.toLocaleString()}</span></div>
+                      </div>
+                      {b.additionalIncome > 0 && (
+                        <span className="block text-sm text-slate-500 dark:text-slate-400">Base {settings.currency} {b.salary.toLocaleString()} · OT +{settings.currency} {b.additionalIncome.toLocaleString()}</span>
+                      )}
+                      {!!b.payEntries?.length && (
+                        <span className="block text-sm text-slate-500 dark:text-slate-400">
+                          {b.payEntries.map(e => `${rangeLabel(e.from, e.to)}: ${settings.currency} ${e.amount.toLocaleString()}`).join(" · ")}
+                        </span>
+                      )}
+                    </button>
+                    {open && (
+                      <div className="px-3 pb-3 space-y-3 border-t border-slate-100 dark:border-slate-800 pt-3">
+                        {b.allocations.length > 0 && (
+                          <ul className="space-y-1.5">
+                            {b.allocations.map(a => (
+                              <li key={a.id} className="flex justify-between gap-3 text-sm">
+                                <span className="text-slate-700 dark:text-slate-200">{a.category}</span>
+                                <span className={a.allocatedAmount > 0 && a.spentAmount > a.allocatedAmount ? "font-semibold text-red-600 dark:text-red-400" : "text-slate-600 dark:text-slate-300"}>
+                                  {settings.currency} {a.spentAmount.toLocaleString()}{a.allocatedAmount > 0 && <> / {a.allocatedAmount.toLocaleString()}</>}
+                                </span>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                        {b.expenses.length === 0 ? (
+                          <p className="text-sm text-slate-500 dark:text-slate-400">No spending logged.</p>
+                        ) : (
+                          <div>
+                            <span className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-1.5">Expenses ({b.expenses.length})</span>
+                            <ul className="divide-y divide-slate-100 dark:divide-slate-800">
+                              {[...b.expenses].sort((x, y) => y.date.localeCompare(x.date)).map(x => (
+                                <li key={x.id} className="py-1.5 flex justify-between gap-3 text-sm">
+                                  <span className="min-w-0 truncate text-slate-700 dark:text-slate-200">{x.itemName} <span className="text-slate-500 dark:text-slate-400">· {x.date}</span></span>
+                                  <span className="shrink-0 font-semibold text-slate-900 dark:text-slate-50">{settings.currency} {x.amount.toLocaleString()}</span>
+                                </li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+
       {rolloverModalOpen && (
         <div className="fixed inset-0 bg-slate-950/40 backdrop-blur-xs z-50 flex items-center justify-center p-4">
           <motion.div

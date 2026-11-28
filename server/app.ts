@@ -885,10 +885,20 @@ app.get("/api/budgets", verifyToken, h(async (req, res) => {
 }));
 
 app.put("/api/budgets/current", verifyToken, h(async (req, res) => {
-  const { month, salary, additionalIncome } = req.body;
+  const { month, salary, additionalIncome, payEntries } = req.body;
   if (!month) {
     return res.status(400).json({ error: "Month parameter is required." });
   }
+  // Optional list of paydays for the month. Only stored when sent, so older
+  // clients (salary + additionalIncome only) leave existing entries alone.
+  const cleanPayEntries = Array.isArray(payEntries)
+    ? payEntries.slice(0, 31).map((p: any, i: number) => ({
+        id: typeof p?.id === "string" && p.id ? p.id.slice(0, 64) : `payin-${Date.now()}-${i}`,
+        from: typeof p?.from === "string" ? p.from.slice(0, 10) : "",
+        to: typeof p?.to === "string" ? p.to.slice(0, 10) : "",
+        amount: Number(p?.amount) || 0
+      }))
+    : undefined;
 
   const budgets = await readDb("budgets.json", []);
   let budget = budgets.find((b: any) => b.month === month);
@@ -899,6 +909,7 @@ app.put("/api/budgets/current", verifyToken, h(async (req, res) => {
       month,
       salary: Number(salary) || 0,
       additionalIncome: Number(additionalIncome) || 0,
+      ...(cleanPayEntries ? { payEntries: cleanPayEntries } : {}),
       allocations: [],
       expenses: [],
       createdAt: new Date().toISOString()
@@ -908,6 +919,7 @@ app.put("/api/budgets/current", verifyToken, h(async (req, res) => {
   } else {
     budget.salary = Number(salary) || 0;
     budget.additionalIncome = Number(additionalIncome) || 0;
+    if (cleanPayEntries) budget.payEntries = cleanPayEntries;
     await addLog("Budget Updated", `Updated monthly salary and income configuration for ${month}`);
   }
 

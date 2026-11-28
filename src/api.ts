@@ -8,6 +8,7 @@ import {
   ActivityLog,
   BackupRecord,
   MonthlyBudget,
+  PayEntry,
   CreditCardEntry
 } from "./types";
 
@@ -356,7 +357,7 @@ export const api = {
     return handleResponse(res);
   },
 
-  async updateBudgetConfig(data: { month: string; salary: number; additionalIncome: number }): Promise<MonthlyBudget> {
+  async updateBudgetConfig(data: { month: string; salary: number; additionalIncome: number; payEntries?: PayEntry[] }): Promise<MonthlyBudget> {
     const res = await fetch(`${API_BASE}/budgets/current`, {
       method: "PUT",
       headers: getHeaders(),

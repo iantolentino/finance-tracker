@@ -350,11 +350,8 @@ export default function BudgetTracker({
     [activeBudget]
   );
 
-  const remainingCash = Math.max(0, totalIncome - totalSpent);
-  // Raw "remaining cash" ignores money already committed elsewhere (SPayLater
-  // dues for this cycle you haven't logged as a budget expense yet) - this is
-  // the number that actually answers "can I afford this right now".
-  const safeToSpend = Math.max(0, remainingCash - totalSPayLaterDue);
+  // Personal money only: SPayLater dues belong to customers, not this budget.
+  const safeToSpend = Math.max(0, totalIncome - totalSpent);
   const allocationProgress = totalIncome > 0 ? (totalAllocated / totalIncome) * 100 : 0;
   const spendingProgress = totalAllocated > 0 ? (totalSpent / totalAllocated) * 100 : 0;
 
@@ -539,7 +536,7 @@ export default function BudgetTracker({
           <div className="absolute bottom-0 inset-x-0 h-1 bg-rose-500" />
         </div>
 
-        {/* Safe to Spend - nets out committed SPayLater dues, not just raw remaining cash */}
+        {/* Safe to Spend - personal pay minus personal spending */}
         <div className="p-3 sm:p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800/80 shadow-sm space-y-2 sm:space-y-3 relative overflow-hidden">
           <div className="flex items-center justify-between">
             <span className="text-[10px] sm:text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Safe to Spend</span>
@@ -552,7 +549,7 @@ export default function BudgetTracker({
               {settings.currency} {safeToSpend.toLocaleString()}
             </h3>
             <p className="text-[9px] sm:text-[10px] text-slate-400 mt-1">
-              {settings.currency} {remainingCash.toLocaleString()} remaining − {settings.currency} {totalSPayLaterDue.toLocaleString()} SPayLater dues
+              {settings.currency} {totalIncome.toLocaleString()} pay − {settings.currency} {totalSpent.toLocaleString()} spent
             </p>
           </div>
           <div className="absolute bottom-0 inset-x-0 h-1 bg-amber-500" />

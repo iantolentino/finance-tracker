@@ -219,7 +219,7 @@ button[class*="bg-slate-"]:not([class*="bg-brand-"]):not([class*="bg-red-"]):not
 /* Dark preference retains the same visual language using ink and plum paper. */
 html.dark { color-scheme: dark; --registry-rule: #dcd9e833; }
 html.dark body { background: #111028 !important; color: #f5f4fb !important; }
-html.dark .bg-white, html.dark .dark\\:bg-slate-900 { background-color: #211a35 !important; border-color: #dcd9e833 !important; box-shadow: none !important; backdrop-filter: none !important; }
+html.dark .bg-white, html.dark .dark\:bg-slate-900 { background-color: #211a35 !important; border-color: #dcd9e833 !important; box-shadow: none !important; backdrop-filter: none !important; }
 html.dark .bg-slate-50, html.dark .bg-slate-100 { background-color: #111028 !important; }
 html.dark :where(input:not([type="checkbox"]):not([type="radio"]),select,textarea) { color: #f5f4fb !important; background: #211a35 !important; border-color: #dcd9e84d !important; }
 html.dark :where(.text-slate-950,.text-slate-900,.text-slate-800,.text-slate-700) { color: #f5f4fb !important; }

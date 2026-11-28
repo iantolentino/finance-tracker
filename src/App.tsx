@@ -29,14 +29,27 @@ import { api, getAuthToken, setAuthToken, getDisplayName, setDisplayName } from 
 import { Customer, Purchase, Payment, Loan, SystemSettings, ActivityLog, BackupRecord, CreditCardEntry } from "./types";
 
 // Components
-const Dashboard = React.lazy(() => import("./components/Dashboard"));
-const SPayLater = React.lazy(() => import("./components/SPayLater"));
-const Lending = React.lazy(() => import("./components/Lending"));
-const BudgetTracker = React.lazy(() => import("./components/BudgetTracker"));
-const CreditCardTracker = React.lazy(() => import("./components/CreditCardTracker"));
-const Archives = React.lazy(() => import("./components/Archives"));
-const Reports = React.lazy(() => import("./components/Reports"));
-const Settings = React.lazy(() => import("./components/Settings"));
+// Tab chunks are lazy, but preloaded right after login (see effect below):
+// on mobile data, a tap that has to wait on a chunk download looked like the
+// "first tap does nothing" bug.
+const tabLoaders = {
+  dashboard: () => import("./components/Dashboard"),
+  spaylater: () => import("./components/SPayLater"),
+  lending: () => import("./components/Lending"),
+  budget: () => import("./components/BudgetTracker"),
+  creditcard: () => import("./components/CreditCardTracker"),
+  archives: () => import("./components/Archives"),
+  reports: () => import("./components/Reports"),
+  settings: () => import("./components/Settings"),
+};
+const Dashboard = React.lazy(tabLoaders.dashboard);
+const SPayLater = React.lazy(tabLoaders.spaylater);
+const Lending = React.lazy(tabLoaders.lending);
+const BudgetTracker = React.lazy(tabLoaders.budget);
+const CreditCardTracker = React.lazy(tabLoaders.creditcard);
+const Archives = React.lazy(tabLoaders.archives);
+const Reports = React.lazy(tabLoaders.reports);
+const Settings = React.lazy(tabLoaders.settings);
 const QuickLogModal = React.lazy(() => import("./components/QuickLogModal"));
 const CreditCardQuickAddModal = React.lazy(() => import("./components/CreditCardQuickAddModal"));
 const GlobalSearchModal = React.lazy(() => import("./components/GlobalSearchModal"));
@@ -49,6 +62,8 @@ export default function App() {
   const [loginPassword, setLoginPassword] = useState("");
   const [showLoginPass, setShowLoginPass] = useState(false);
   const [loginError, setLoginError] = useState("");
+  const [loginAttempt, setLoginAttempt] = useState(0);
+  const [loggingIn, setLoggingIn] = useState(false);
   const [displayName, setDisplayNameState] = useState("");
 
   // System states
@@ -173,6 +188,11 @@ export default function App() {
     };
   }, []);
 
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    Object.values(tabLoaders).forEach(load => load().catch(() => { /* retried on navigation */ }));
+  }, [isAuthenticated]);
+
   // Fetch all database records
   const loadAllData = async () => {
     try {
@@ -210,7 +230,9 @@ export default function App() {
   // Login handler
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loggingIn) return;
     setLoginError("");
+    setLoggingIn(true);
     try {
       const loginRes = await api.login(loginUsername, loginPassword);
       if (loginRes.success) {
@@ -224,6 +246,9 @@ export default function App() {
       }
     } catch (err: any) {
       setLoginError(err.message || "Invalid username or password!");
+      setLoginAttempt(n => n + 1);
+    } finally {
+      setLoggingIn(false);
     }
   };
 
@@ -550,65 +575,74 @@ export default function App() {
 
   // Master login flow
   if (!isAuthenticated) {
+    const inputCls = "w-full pl-10 pr-4 py-3 text-base rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-50 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500";
     return (
-      <div className="flex min-h-screen w-screen items-center justify-center bg-slate-50 p-4">
+      <div className="flex min-h-dvh w-full items-center justify-center bg-slate-50 dark:bg-slate-950 px-4 py-8">
         <motion.div
           initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-sm bg-white rounded-2xl shadow-xl border border-slate-200 overflow-hidden"
+          className="w-full max-w-sm bg-white dark:bg-slate-850 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden"
         >
-          {/* Cover bar decoration */}
-          <div className="h-2.5 bg-gradient-to-r from-brand-600 via-brand-500 to-slate-800" />
-          <div className="p-8 space-y-6">
+          <div className="h-1.5 bg-brand-600" />
+          <div className="p-6 sm:p-8 space-y-6">
             <div className="text-center space-y-2">
-              <div className="inline-flex p-3 bg-brand-50 text-brand-600 rounded-2xl">
-                <Building className="w-8 h-8" />
+              <div className="inline-flex p-3 bg-brand-50 dark:bg-brand-900 text-brand-600 dark:text-brand-200 rounded-2xl">
+                <Building className="w-7 h-7" />
               </div>
-              <h2 className="text-xl font-bold tracking-tight text-slate-950">PFMS Workspace</h2>
+              <h2 className="text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">PFMS Workspace</h2>
+              <p className="text-sm text-slate-600 dark:text-slate-300">Sign in to continue</p>
             </div>
 
-            <form onSubmit={handleLoginSubmit} className="space-y-4">
+            {/* Keyed on the attempt count so a failed login shakes once, then rests. */}
+            <motion.form
+              key={loginAttempt}
+              onSubmit={handleLoginSubmit}
+              animate={loginAttempt ? { x: [0, -8, 8, -5, 5, 0] } : undefined}
+              transition={{ duration: 0.35 }}
+              className="space-y-4"
+            >
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label htmlFor="login-username" className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-1.5">
                   Username
                 </label>
                 <div className="relative">
-                  <span className="absolute left-3 top-3 text-slate-400">
-                    <User className="w-4 h-4" />
-                  </span>
+                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 dark:text-slate-400 pointer-events-none" />
                   <input
+                    id="login-username"
                     type="text"
                     required
                     autoComplete="username"
+                    autoCapitalize="none"
                     value={loginUsername}
                     onChange={(e) => setLoginUsername(e.target.value)}
-                    placeholder="Enter Username..."
-                    className="w-full pl-9 pr-4 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50"
+                    placeholder="Your username"
+                    className={inputCls}
                   />
                 </div>
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                <label htmlFor="login-password" className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-1.5">
                   Password
                 </label>
                 <div className="relative">
-                  <span className="absolute left-3 top-3 text-slate-400">
-                    <Lock className="w-4 h-4" />
-                  </span>
+                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 dark:text-slate-400 pointer-events-none" />
                   <input
+                    id="login-password"
                     type={showLoginPass ? "text" : "password"}
                     required
                     autoComplete="current-password"
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
-                    placeholder="Enter Password..."
-                    className="w-full pl-9 pr-10 py-2.5 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50"
+                    placeholder="Your password"
+                    aria-invalid={!!loginError}
+                    className={`${inputCls} pr-12`}
                   />
                   <button
                     type="button"
                     onClick={() => setShowLoginPass(!showLoginPass)}
-                    className="absolute right-3 top-3 text-slate-400 hover:text-slate-600"
+                    aria-label={showLoginPass ? "Hide password" : "Show password"}
+                    className="absolute right-1 top-1/2 -translate-y-1/2 p-2.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100"
                   >
                     {showLoginPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -616,7 +650,7 @@ export default function App() {
               </div>
 
               {loginError && (
-                <div className="text-[11px] font-medium text-red-600 bg-red-50 p-2.5 rounded-xl border border-red-100 flex items-center gap-1.5 animate-bounce">
+                <div role="alert" className="text-sm font-medium text-red-700 dark:text-red-200 bg-red-50 dark:bg-red-950/60 px-3 py-2.5 rounded-xl border border-red-200 dark:border-red-800 flex items-center gap-2">
                   <ShieldAlert className="w-4 h-4 shrink-0" />
                   {loginError}
                 </div>
@@ -624,11 +658,12 @@ export default function App() {
 
               <button
                 type="submit"
-                className="w-full py-2.5 text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow transition"
+                disabled={loggingIn}
+                className="w-full py-3 text-base font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition disabled:opacity-70"
               >
-                Login
+                {loggingIn ? "Signing in..." : "Sign in"}
               </button>
-            </form>
+            </motion.form>
           </div>
         </motion.div>
       </div>
@@ -648,9 +683,9 @@ export default function App() {
   ];
 
   return (
-    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col md:flex-row relative">
+    <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col lg:flex-row relative">
       {/* Mobile Top Header (collapsible drawer toggle) */}
-      <div className="md:hidden flex items-center justify-between bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 p-4 shrink-0 print:hidden">
+      <div className="lg:hidden flex items-center justify-between bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 p-4 shrink-0 print:hidden">
         <span className="text-xs font-bold uppercase tracking-wider">{settings.personalBusinessName}</span>
         <div className="flex items-center gap-2">
           <button
@@ -677,7 +712,7 @@ export default function App() {
       </div>
 
       {/* Desktop Persistent Sidebar */}
-      <aside className="hidden md:flex flex-col w-[260px] bg-white dark:bg-slate-900 text-slate-900 dark:text-white shrink-0 border-r border-slate-200 dark:border-slate-800 sticky top-0 h-screen print:hidden">
+      <aside className="hidden lg:flex flex-col w-[260px] bg-white dark:bg-slate-900 text-slate-900 dark:text-white shrink-0 border-r border-slate-200 dark:border-slate-800 sticky top-0 h-dvh print:hidden">
         {/* Brand details */}
         <div className="p-6 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
           <div className="p-2 bg-brand-600 rounded-xl text-white shrink-0">
@@ -755,7 +790,7 @@ export default function App() {
             animate={{ x: 0 }}
             exit={{ x: -260 }}
             transition={{ type: "tween", duration: 0.2 }}
-            className="md:hidden fixed inset-y-0 left-0 w-[260px] bg-white dark:bg-slate-900 text-slate-900 dark:text-white shrink-0 z-50 flex flex-col border-r border-slate-200 dark:border-slate-800 print:hidden h-full shadow-2xl"
+            className="lg:hidden fixed inset-y-0 left-0 w-[260px] bg-white dark:bg-slate-900 text-slate-900 dark:text-white shrink-0 z-50 flex flex-col border-r border-slate-200 dark:border-slate-800 print:hidden h-full shadow-2xl"
           >
             {/* Brand details - closes via tapping the backdrop or the bottom nav's menu toggle, no separate close button needed */}
             <div className="p-6 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
@@ -822,17 +857,12 @@ export default function App() {
       {mobileMenuOpen && (
         <div
           onClick={() => setMobileMenuOpen(false)}
-          className="fixed inset-0 bg-black/40 z-[45] md:hidden print:hidden"
+          className="fixed inset-0 bg-black/40 z-[45] lg:hidden print:hidden"
         />
       )}
 
       {/* Main Content canvas view container */}
-      <main className="flex-1 p-4 pb-24 md:p-8 overflow-x-hidden min-h-0 print:p-0">
-        <Suspense fallback={
-          <div className="flex h-64 flex-col items-center justify-center gap-3">
-            <div className="w-8 h-8 border-4 border-brand-600 border-t-transparent rounded-full animate-spin" />
-          </div>
-        }>
+      <main className="flex-1 p-4 pb-24 md:px-8 md:pt-8 lg:p-8 overflow-x-hidden min-h-0 print:p-0">
         <AnimatePresence mode="wait">
           <motion.div
             key={currentTab}
@@ -842,6 +872,11 @@ export default function App() {
             transition={{ duration: 0.15 }}
             className="max-w-6xl mx-auto h-full"
           >
+            <Suspense fallback={
+              <div className="flex h-64 flex-col items-center justify-center gap-3">
+                <div className="w-8 h-8 border-4 border-brand-600 border-t-transparent rounded-full animate-spin" />
+              </div>
+            }>
             {currentTab === "dashboard" && (
               <Dashboard
                 customers={customers}
@@ -949,9 +984,9 @@ export default function App() {
                 onRefreshLogs={refreshLogs}
               />
             )}
+            </Suspense>
           </motion.div>
         </AnimatePresence>
-        </Suspense>
       </main>
 
       {/* Quick Log FAB - desktop only; mobile gets the elevated center button in the bottom nav below */}
@@ -959,7 +994,7 @@ export default function App() {
         type="button"
         onClick={() => setQuickAddChoiceOpen(true)}
         title="Log Money"
-        className="hidden md:flex fixed bottom-5 right-5 z-40 w-14 h-14 rounded-full bg-brand-600 hover:bg-brand-700 text-white shadow-lg shadow-brand-600/30 items-center justify-center transition print:hidden"
+        className="hidden lg:flex fixed bottom-5 right-5 z-40 w-14 h-14 rounded-full bg-brand-600 hover:bg-brand-700 text-white shadow-lg shadow-brand-600/30 items-center justify-center transition print:hidden"
       >
         <Plus className="w-6 h-6" />
       </button>
@@ -971,7 +1006,7 @@ export default function App() {
           visually overlaps the drawer's own bottom content (e.g. Logout). */}
       {!mobileMenuOpen && (
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-stretch justify-around print:hidden"
+        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-stretch justify-around print:hidden"
         style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
       >
         {[

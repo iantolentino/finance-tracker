@@ -22,6 +22,28 @@ import {
 } from "lucide-react";
 import { Customer, Purchase, Payment, SystemSettings } from "../types";
 
+// "<prefix>-<ms>" -> ms (0 if the id isn't in that shape).
+const idTime = (id: string) => Number(id.split("-")[1]) || 0;
+
+const toLocalDateStr = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+// Half-month cycle: bought 1st-15th -> due end of that month;
+// bought 16th-end -> due the 15th of next month.
+export const defaultDueDate = (today = new Date()) => {
+  const y = today.getFullYear(), m = today.getMonth();
+  // Day 0 of the following month = last day of this month.
+  return toLocalDateStr(today.getDate() <= 15 ? new Date(y, m + 1, 0) : new Date(y, m + 1, 15));
+};
+
+// Shift a YYYY-MM-DD due date by k months; an end-of-month date stays end-of-month.
+export const addDueMonths = (dateStr: string, k: number) => {
+  const [y, m, d] = dateStr.split("-").map(Number); // m is 1-based
+  const lastOfTarget = new Date(y, m + k, 0).getDate();
+  const isEndOfMonth = d === new Date(y, m, 0).getDate();
+  return toLocalDateStr(new Date(y, m - 1 + k, isEndOfMonth ? lastOfTarget : Math.min(d, lastOfTarget)));
+};
+
 interface SPayLaterProps {
   customers: Customer[];
   purchases: Purchase[];
@@ -99,14 +121,14 @@ export default function SPayLater({
     quantity: 1,
     originalCost: 0,
     totalAmount: 0,
-    dueDate: new Date().toISOString().split("T")[0],
+    dueDate: defaultDueDate(),
     installmentMonths: 1,
     remarks: ""
   });
 
   const [paymentModal, setPaymentModal] = useState<{ open: boolean; editId?: string; paymentDate: string; amountPaid: number; paymentMethod: string; notes: string }>({
     open: false,
-    paymentDate: new Date().toISOString().split("T")[0],
+    paymentDate: toLocalDateStr(new Date()),
     amountPaid: 0,
     paymentMethod: "GCash",
     notes: ""
@@ -141,13 +163,22 @@ export default function SPayLater({
       const totalPaid = custPayments.reduce((sum, p) => sum + p.amountPaid, 0);
       const remainingBalance = Math.max(0, totalPurchases - totalPaid);
 
+      // Server ids are "<prefix>-<Date.now()>", so the newest purchase/payment id
+      // tells us when this customer was last touched - no extra stored field needed.
+      const lastActivity = Math.max(
+        idTime(customer.id),
+        ...custPurchases.map(p => idTime(p.id)),
+        ...custPayments.map(p => idTime(p.id))
+      );
+
       return {
         ...customer,
         totalPurchases,
         totalPaid,
-        remainingBalance
+        remainingBalance,
+        lastActivity
       };
-    });
+    }).sort((a, b) => b.lastActivity - a.lastActivity);
   }, [cycleCustomers, purchases, payments, activeCycle]);
 
   // Apply search query and status filtering
@@ -252,7 +283,7 @@ export default function SPayLater({
       } else {
         await onAddPurchase(payload);
       }
-      setPurchaseModal({ open: false, itemName: "", description: "", quantity: 1, originalCost: 0, totalAmount: 0, dueDate: new Date().toISOString().split("T")[0], installmentMonths: 1, remarks: "" });
+      setPurchaseModal({ open: false, itemName: "", description: "", quantity: 1, originalCost: 0, totalAmount: 0, dueDate: defaultDueDate(), installmentMonths: 1, remarks: "" });
     } catch (err) {
       alert("Error saving purchase");
     } finally {
@@ -293,7 +324,7 @@ export default function SPayLater({
       } else {
         await onAddPayment(payload);
       }
-      setPaymentModal({ open: false, paymentDate: new Date().toISOString().split("T")[0], amountPaid: 0, paymentMethod: "GCash", notes: "" });
+      setPaymentModal({ open: false, paymentDate: toLocalDateStr(new Date()), amountPaid: 0, paymentMethod: "GCash", notes: "" });
     } catch (err) {
       alert("Error saving payment");
     } finally {
@@ -735,7 +766,7 @@ export default function SPayLater({
                       quantity: 1,
                       originalCost: 0,
                       totalAmount: 0,
-                      dueDate: new Date().toISOString().split("T")[0],
+                      dueDate: defaultDueDate(),
                       installmentMonths: 1,
                       remarks: ""
                     })}
@@ -794,8 +825,9 @@ export default function SPayLater({
                             <td className="py-2.5 text-right font-semibold text-slate-800">
                               {formatCurrency(p.totalAmount)}
                               {p.installmentMonths > 1 && (
-                                <span className="text-[10px] text-slate-400 block font-normal">
-                                  {p.installmentMonths} mos. installment
+                                <span className="text-[10px] text-slate-500 block font-normal">
+                                  {formatCurrency(p.totalAmount / p.installmentMonths)}/mo × {p.installmentMonths}
+                                  {p.dueDate && <> · last due {addDueMonths(p.dueDate, p.installmentMonths - 1)}</>}
                                 </span>
                               )}
                             </td>
@@ -841,7 +873,7 @@ export default function SPayLater({
                   <button
                     onClick={() => setPaymentModal({
                       open: true,
-                      paymentDate: new Date().toISOString().split("T")[0],
+                      paymentDate: toLocalDateStr(new Date()),
                       amountPaid: 0,
                       paymentMethod: "GCash",
                       notes: ""
@@ -1108,6 +1140,11 @@ export default function SPayLater({
                     onChange={(e) => setPurchaseModal({ ...purchaseModal, dueDate: e.target.value })}
                     className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50"
                   />
+                  {purchaseModal.dueDate && purchaseModal.installmentMonths > 1 && (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      {formatCurrency(purchaseModal.totalAmount / purchaseModal.installmentMonths)}/mo, last due {addDueMonths(purchaseModal.dueDate, purchaseModal.installmentMonths - 1)}
+                    </p>
+                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Remarks / Note</label>

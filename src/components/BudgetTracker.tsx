@@ -24,6 +24,8 @@ import {
 import { MonthlyBudget, BudgetAllocation, BudgetExpense, SystemSettings, Customer, Purchase, Loan } from "../types";
 import { api } from "../api";
 
+const DEFAULT_CATEGORIES = ["Work", "Personal", "House Bills", "Savings", "Dates"];
+
 interface BudgetTrackerProps {
   settings: SystemSettings;
   // The budget's own calendar month - independent of SPayLater's billing
@@ -106,7 +108,8 @@ export default function BudgetTracker({
   // Helper to open income editor
   const openIncomeModal = () => {
     setTempSalary(activeBudget.salary.toString());
-    setTempAdditional(activeBudget.additionalIncome.toString());
+    // The form asks for the total received; OT is derived (stored in additionalIncome).
+    setTempAdditional((activeBudget.salary + activeBudget.additionalIncome).toString());
     setIncomeModalOpen(true);
   };
 
@@ -118,7 +121,7 @@ export default function BudgetTracker({
       const updated = await api.updateBudgetConfig({
         month: budgetMonth,
         salary: Number(tempSalary) || 0,
-        additionalIncome: Number(tempAdditional) || 0
+        additionalIncome: Math.max(0, (Number(tempAdditional) || 0) - (Number(tempSalary) || 0))
       });
       // Update budgets list
       setBudgets(prev => {
@@ -313,6 +316,27 @@ export default function BudgetTracker({
     }
   };
 
+  const handleAddDefaultCategories = async () => {
+    const existing = new Set(activeBudget.allocations.map(a => a.category.toLowerCase()));
+    const missing = DEFAULT_CATEGORIES.filter(c => !existing.has(c.toLowerCase()));
+    setIsSaving(true);
+    try {
+      let updated: MonthlyBudget | null = null;
+      // Sequential: the server read-modify-writes the whole month, so parallel calls would race.
+      for (const category of missing) {
+        updated = await api.addBudgetAllocation({ month: budgetMonth, category, allocatedAmount: 0 });
+      }
+      if (updated) {
+        const u = updated;
+        setBudgets(prev => prev.some(b => b.month === budgetMonth) ? prev.map(b => b.month === budgetMonth ? u : b) : [...prev, u]);
+      }
+    } catch (err: any) {
+      alert(err.message || "Failed to add default categories.");
+    } finally {
+      setIsSaving(false);
+    }
+  };
+
   // Calculations for dashboard circles & stats
   const totalIncome = activeBudget.salary + activeBudget.additionalIncome;
   const totalAllocated = useMemo(
@@ -395,7 +419,7 @@ export default function BudgetTracker({
             <span className="text-brand-600 dark:text-brand-400 font-medium">({budgetMonth})</span>
           </h2>
           <p className="text-xs text-slate-400 dark:text-slate-500 max-w-xl">
-            Design dynamic budget allocations, track actual daily transactions, and configure recurring salaries.
+            1. Set your salary · 2. Give each category a budget · 3. Log what you spend.
           </p>
         </div>
 
@@ -412,7 +436,7 @@ export default function BudgetTracker({
             className="inline-flex items-center justify-center px-4 py-2 text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-sm transition"
           >
             <Wallet className="w-3.5 h-3.5 mr-1.5" />
-            Setup Monthly Income
+            Set Salary
           </button>
         </div>
       </div>
@@ -424,7 +448,7 @@ export default function BudgetTracker({
         {/* Total Income Card */}
         <div className="p-3 sm:p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800/80 shadow-sm space-y-2 sm:space-y-3 relative overflow-hidden">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Cashflow</span>
+            <span className="text-[10px] sm:text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Total Pay</span>
             <div className="p-1.5 sm:p-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 rounded-xl">
               <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
@@ -434,7 +458,10 @@ export default function BudgetTracker({
               {settings.currency} {totalIncome.toLocaleString()}
             </h3>
             <p className="text-[9px] sm:text-[10px] text-slate-400 mt-1">
-              Salary: {settings.currency} {activeBudget.salary.toLocaleString()} • Addl: {settings.currency} {activeBudget.additionalIncome.toLocaleString()}
+              Base {settings.currency} {activeBudget.salary.toLocaleString()}
+              {activeBudget.additionalIncome > 0 && (
+                <span className="text-emerald-600 dark:text-emerald-400 font-bold"> · OT +{settings.currency} {activeBudget.additionalIncome.toLocaleString()}</span>
+              )}
             </p>
           </div>
           <div className="absolute bottom-0 inset-x-0 h-1 bg-emerald-500" />
@@ -530,16 +557,23 @@ export default function BudgetTracker({
               <div className="inline-flex p-3.5 bg-slate-50 dark:bg-slate-800 text-slate-400 dark:text-slate-500 rounded-full">
                 <Wallet className="w-6 h-6" />
               </div>
-              <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">No Budget Categories Created Yet</h4>
-              <p className="text-xs text-slate-400 dark:text-slate-500 max-w-sm mx-auto">
-                Allocating your income helps you plan expenses. You can initialize with a previous layout using the "Rollover Template" button.
+              <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">No categories yet</h4>
+              <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
+                Start with {DEFAULT_CATEGORIES.join(", ")}, then tap a category's edit button to set its budget.
               </p>
-              <div className="pt-2">
+              <div className="pt-2 flex flex-wrap justify-center gap-2">
+                <button
+                  onClick={handleAddDefaultCategories}
+                  disabled={isSaving}
+                  className="px-4 py-2.5 text-sm font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-sm transition disabled:opacity-60"
+                >
+                  {isSaving ? "Adding..." : "Add default categories"}
+                </button>
                 <button
                   onClick={() => openAllocModal()}
-                  className="px-4 py-2 text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-sm transition"
+                  className="px-4 py-2.5 text-sm font-bold text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-slate-700 rounded-xl transition"
                 >
-                  Create First Allocation Category
+                  Custom category
                 </button>
               </div>
             </div>
@@ -822,7 +856,7 @@ export default function BudgetTracker({
             className="bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800/80 rounded-2xl w-full max-w-sm overflow-hidden shadow-xl"
           >
             <div className="p-4 border-b border-slate-50 dark:border-slate-800 flex items-center justify-between">
-              <h4 className="font-bold text-slate-950 dark:text-white text-xs">Setup Cash Income ({budgetMonth})</h4>
+              <h4 className="font-bold text-slate-950 dark:text-white text-xs">Salary for {budgetMonth}</h4>
               <button onClick={() => setIncomeModalOpen(false)} className="text-slate-400 hover:text-slate-600">
                 <X className="w-4 h-4" />
               </button>
@@ -830,29 +864,34 @@ export default function BudgetTracker({
             <form onSubmit={handleSaveIncome} className="p-4 space-y-4">
               <div>
                 <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                  Primary Monthly Salary ({settings.currency})
+                  Base monthly salary ({settings.currency})
                 </label>
                 <input
                   type="number"
                   required
                   value={tempSalary}
                   onChange={(e) => setTempSalary(e.target.value)}
-                  placeholder="Enter monthly salary base..."
+                  placeholder="Your regular salary"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 dark:text-white focus:outline-none focus:ring-1 focus:ring-brand-500"
                 />
               </div>
 
               <div>
                 <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                  Additional Cash Inflow / Sideline Income ({settings.currency})
+                  Total pay received this month ({settings.currency})
                 </label>
                 <input
                   type="number"
                   value={tempAdditional}
                   onChange={(e) => setTempAdditional(e.target.value)}
-                  placeholder="Freelance or bonus earnings..."
+                  placeholder="Salary + OT, as received"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 dark:text-white focus:outline-none focus:ring-1 focus:ring-brand-500"
                 />
+                <p className="text-[11px] mt-1.5 text-slate-500 dark:text-slate-400">
+                  {(Number(tempAdditional) || 0) > (Number(tempSalary) || 0)
+                    ? <>OT / extra this month: <strong className="text-emerald-600 dark:text-emerald-400">{settings.currency} {((Number(tempAdditional) || 0) - (Number(tempSalary) || 0)).toLocaleString()}</strong></>
+                    : "Same as base salary means no OT this month."}
+                </p>
               </div>
 
               <div className="pt-2 flex justify-end gap-2 text-xs">
@@ -901,6 +940,20 @@ export default function BudgetTracker({
                   placeholder="e.g. Groceries, Rent, Emergency Savings..."
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 dark:text-white focus:outline-none focus:ring-1 focus:ring-brand-500"
                 />
+                {!selectedAlloc && (
+                  <div className="flex flex-wrap gap-1.5 mt-2">
+                    {DEFAULT_CATEGORIES.filter(c => !activeBudget.allocations.some(a => a.category.toLowerCase() === c.toLowerCase())).map(c => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => setAllocCategory(c)}
+                        className={`px-2.5 py-1 text-[11px] font-semibold border transition ${allocCategory === c ? "bg-brand-600 border-brand-600 text-white" : "border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"}`}
+                      >
+                        {c}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>

@@ -113,20 +113,11 @@ export interface BudgetExpense {
   notes: string;
 }
 
-// One payday: what was received for a pay period (cutoff), e.g. Nov 1-15.
-export interface PayEntry {
-  id: string;
-  from: string; // YYYY-MM-DD
-  to: string;   // YYYY-MM-DD
-  amount: number;
-}
-
 export interface MonthlyBudget {
   id: string;
   month: string;
   salary: number;
   additionalIncome: number;
-  payEntries?: PayEntry[]; // absent on months saved before pay entries existed
   allocations: BudgetAllocation[];
   expenses: BudgetExpense[];
   createdAt: string;

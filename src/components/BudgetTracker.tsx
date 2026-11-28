@@ -11,17 +11,15 @@ import {
   Calendar,
   Sparkles,
   RotateCcw,
-  Check,
   AlertTriangle,
   Receipt,
-  FileSpreadsheet,
   Info,
   DollarSign,
   ChevronRight,
   ArrowRightLeft,
   X
 } from "lucide-react";
-import { MonthlyBudget, BudgetAllocation, BudgetExpense, SystemSettings, Customer, Purchase, Loan, PayEntry } from "../types";
+import { MonthlyBudget, BudgetAllocation, BudgetExpense, SystemSettings } from "../types";
 import { api } from "../api";
 import { confirmDialog, notify } from "../dialogs";
 
@@ -29,27 +27,6 @@ const DEFAULT_CATEGORIES = ["Work", "Personal", "House Bills", "Savings", "Dates
 
 const MONTH_NAMES = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 // "November 2026" -> sortable number (-1 if unparseable).
-const pad2 = (n: number) => String(n).padStart(2, "0");
-// Default semi-monthly cutoffs for a "November 2026" label: 1st-15th and 16th-end.
-const cutoffRanges = (label: string) => {
-  const key = monthKey(label);
-  if (key === -1) return [];
-  const y = Math.floor(key / 12), m = (key % 12) + 1;
-  const last = new Date(y, m, 0).getDate();
-  return [
-    { from: `${y}-${pad2(m)}-01`, to: `${y}-${pad2(m)}-15` },
-    { from: `${y}-${pad2(m)}-16`, to: `${y}-${pad2(m)}-${pad2(last)}` },
-  ];
-};
-const rangeLabel = (from: string, to: string) => {
-  const fmt = (d: string) => {
-    const [y, m, day] = d.split("-").map(Number);
-    return new Date(y, m - 1, day).toLocaleDateString("en-PH", { month: "short", day: "numeric" });
-  };
-  return from && to ? `${fmt(from)} – ${fmt(to)}` : "";
-};
-const sumPay = (entries?: PayEntry[]) => (entries || []).reduce((t, e) => t + e.amount, 0);
-
 const monthKey = (label: string) => {
   const [name, year] = label.split(" ");
   const idx = MONTH_NAMES.indexOf(name);
@@ -61,21 +38,11 @@ interface BudgetTrackerProps {
   // The budget's own calendar month - independent of SPayLater's billing
   // cycle, so completing/resetting an SPayLater cycle never touches Budget data.
   budgetMonth: string;
-  activeCycle: string;
-  availableCycles: string[];
-  customers: Customer[];
-  purchases: Purchase[];
-  loans: Loan[];
 }
 
 export default function BudgetTracker({
   settings,
-  budgetMonth,
-  activeCycle,
-  availableCycles,
-  customers,
-  purchases,
-  loans
+  budgetMonth
 }: BudgetTrackerProps) {
   // State variables
   const [budgets, setBudgets] = useState<MonthlyBudget[]>([]);
@@ -91,7 +58,6 @@ export default function BudgetTracker({
 
   // Selected or temp states for forms
   const [tempSalary, setTempSalary] = useState<string>("");
-  const [payRows, setPayRows] = useState<{ id: string; from: string; to: string; amount: string }[]>([]);
 
   const [selectedAlloc, setSelectedAlloc] = useState<BudgetAllocation | null>(null);
   const [allocCategory, setAllocCategory] = useState<string>("");
@@ -141,39 +107,19 @@ export default function BudgetTracker({
   // Helper to open income editor
   const openIncomeModal = () => {
     setTempSalary(activeBudget.salary.toString());
-    const saved = activeBudget.payEntries || [];
-    if (saved.length) {
-      setPayRows(saved.map(e => ({ ...e, amount: String(e.amount) })));
-    } else {
-      const ranges = cutoffRanges(budgetMonth);
-      // A month saved before pay entries existed keeps its old total as one full-month entry.
-      const legacyTotal = activeBudget.additionalIncome > 0 ? activeBudget.salary + activeBudget.additionalIncome : 0;
-      setPayRows(legacyTotal && ranges.length
-        ? [{ id: `payin-${Date.now()}`, from: ranges[0].from, to: ranges[1].to, amount: String(legacyTotal) }]
-        : ranges.map((r, i) => ({ id: `payin-${Date.now()}-${i}`, ...r, amount: "" })));
-    }
     setIncomeModalOpen(true);
   };
 
   // Handle saving income
   const handleSaveIncome = async (e: React.FormEvent) => {
     e.preventDefault();
-    const entries: PayEntry[] = payRows
-      .filter(r => Number(r.amount) > 0)
-      .map(r => ({ id: r.id, from: r.from, to: r.to, amount: Number(r.amount) }));
-    if (entries.some(r => !r.from || !r.to || r.from > r.to)) {
-      notify("Each payday needs a start date on or before its end date.", "error");
-      return;
-    }
-    const salary = Number(tempSalary) || 0;
     setIsSaving(true);
     try {
       const updated = await api.updateBudgetConfig({
         month: budgetMonth,
-        salary,
-        // OT = everything received above base salary (nothing received yet = no OT).
-        additionalIncome: Math.max(0, sumPay(entries) - salary),
-        payEntries: entries
+        salary: Number(tempSalary) || 0,
+        // No longer shown; sent back unchanged so older months' stored value isn't wiped.
+        additionalIncome: activeBudget.additionalIncome
       });
       // Update budgets list
       setBudgets(prev => {
@@ -347,54 +293,12 @@ export default function BudgetTracker({
     if (!source) return;
     autoCopiedFor.current = budgetMonth;
     api.rolloverBudget({ sourceMonth: source.month, targetMonth: budgetMonth })
-      // OT differs every month: start the new month at base salary only.
-      .then(copied => copied.additionalIncome > 0
-        ? api.updateBudgetConfig({ month: budgetMonth, salary: copied.salary, additionalIncome: 0 })
-        : copied)
       .then(updated => {
         setBudgets(prev => prev.some(b => b.month === budgetMonth) ? prev : [...prev, updated]);
         notify(`${budgetMonth} started with ${source.month}'s salary and categories`, "info");
       })
       .catch(() => { autoCopiedFor.current = null; });
   }, [loading, error, budgets, budgetMonth, pastBudgets]);
-
-  // Smart Sync Dues calculations
-  // 1. Calculate SPayLater total bills due this billing cycle
-  const activeCyclePurchases = useMemo(
-    () => purchases.filter(p => p.billingCycle === activeCycle),
-    [purchases, activeCycle]
-  );
-  const totalSPayLaterDue = useMemo(
-    () => activeCyclePurchases.reduce((sum, p) => sum + p.totalAmount, 0),
-    [activeCyclePurchases]
-  );
-
-  // 2. Active lending portfolio stats
-  const { activeLoansCount, totalPrincipalLent } = useMemo(() => {
-    const active = loans.filter(l => l.status === "Active");
-    return {
-      activeLoansCount: active.length,
-      totalPrincipalLent: active.reduce((sum, l) => sum + l.principalAmount, 0)
-    };
-  }, [loans]);
-
-  // Quick helper to add SPayLater directly as a recommended budget category
-  const handleAddSpayLaterRecommendation = async () => {
-    setIsSaving(true);
-    try {
-      const updated = await api.addBudgetAllocation({
-        month: budgetMonth,
-        category: `SPayLater Bill (${activeCycle})`,
-        allocatedAmount: totalSPayLaterDue
-      });
-      setBudgets(prev => prev.map(b => b.month === budgetMonth ? updated : b));
-      notify(`Success! Added 'SPayLater Bill (${activeCycle})' with a budget of ${settings.currency} ${totalSPayLaterDue.toLocaleString()}!`, "success");
-    } catch (err: any) {
-      notify(err.message || "Failed to add allocation.", "error");
-    } finally {
-      setIsSaving(false);
-    }
-  };
 
   const handleAddDefaultCategories = async () => {
     const existing = new Set(activeBudget.allocations.map(a => a.category.toLowerCase()));
@@ -418,7 +322,7 @@ export default function BudgetTracker({
   };
 
   // Calculations for dashboard circles & stats
-  const totalIncome = activeBudget.salary + activeBudget.additionalIncome;
+  const salary = activeBudget.salary;
   const totalAllocated = useMemo(
     () => activeBudget.allocations.reduce((sum, a) => sum + a.allocatedAmount, 0),
     [activeBudget]
@@ -428,9 +332,9 @@ export default function BudgetTracker({
     [activeBudget]
   );
 
-  // Personal money only: SPayLater dues belong to customers, not this budget.
-  const safeToSpend = Math.max(0, totalIncome - totalSpent);
-  const allocationProgress = totalIncome > 0 ? (totalAllocated / totalIncome) * 100 : 0;
+  // What's still unspent inside each category, added up (an overspent category counts as 0).
+  const safeToSpend = activeBudget.allocations.reduce((sum, a) => sum + Math.max(0, a.allocatedAmount - a.spentAmount), 0);
+  const allocationProgress = salary > 0 ? (totalAllocated / salary) * 100 : 0;
   const spendingProgress = totalAllocated > 0 ? (totalSpent / totalAllocated) * 100 : 0;
 
   // How far through the active cycle we are, only meaningful for the
@@ -525,53 +429,28 @@ export default function BudgetTracker({
         </div>
       </div>
 
-      {/* Left this month: the one number most visits are for. */}
-      {totalIncome > 0 && (
-        <div className="p-5 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800/80 space-y-3">
-          <div className="flex items-end justify-between gap-4">
-            <div>
-              <span className="block text-sm font-semibold text-slate-600 dark:text-slate-300">Left this month</span>
-              <span className={`block text-3xl font-black tracking-tight ${totalIncome - totalSpent < 0 ? "text-red-600 dark:text-red-400" : "text-slate-950 dark:text-white"}`}>
-                {settings.currency} {(totalIncome - totalSpent).toLocaleString()}
-              </span>
-            </div>
-            <span className="text-sm text-slate-600 dark:text-slate-300 text-right">
-              Spent {settings.currency} {totalSpent.toLocaleString()}<br />of {settings.currency} {totalIncome.toLocaleString()}
-            </span>
-          </div>
-          <div className="h-2.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all ${totalSpent > totalIncome ? "bg-red-500" : totalSpent / totalIncome > 0.85 ? "bg-amber-500" : "bg-emerald-500"}`}
-              style={{ width: `${Math.min(100, (totalSpent / totalIncome) * 100)}%` }}
-            />
-          </div>
-        </div>
-      )}
-
       {/* 2. Visual Statistics & Bento Grid Indicators - 2-up even on the
           smallest phones, 3-up from small tablets, so this doesn't take up
           the whole screen in a single stacked column. */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-4">
-        {/* Total Income Card */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
+        {/* Salary Card */}
         <div className="p-3 sm:p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800/80 shadow-sm space-y-2 sm:space-y-3 relative overflow-hidden">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Total Pay</span>
+            <span className="text-[10px] sm:text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Salary / mo</span>
             <div className="p-1.5 sm:p-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 rounded-xl">
               <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
           </div>
           <div>
             <h3 className="text-base sm:text-xl font-black text-slate-900 dark:text-white break-words">
-              {settings.currency} {totalIncome.toLocaleString()}
+              {settings.currency} {salary.toLocaleString()}
             </h3>
             <p className="text-[9px] sm:text-[10px] text-slate-400 mt-1">
-              Base {settings.currency} {activeBudget.salary.toLocaleString()}
-              {activeBudget.additionalIncome > 0 && (
-                <span className="text-emerald-600 dark:text-emerald-400 font-bold"> · OT +{settings.currency} {activeBudget.additionalIncome.toLocaleString()}</span>
-              )}
-              {!!activeBudget.payEntries?.length && (
-                <span className="block">Received {settings.currency} {sumPay(activeBudget.payEntries).toLocaleString()} · {activeBudget.payEntries.length} payday{activeBudget.payEntries.length > 1 ? "s" : ""}</span>
-              )}
+              {salary === 0
+                ? "Tap Set Salary"
+                : salary > totalAllocated
+                ? `${settings.currency} ${(salary - totalAllocated).toLocaleString()} not in a category yet`
+                : "All of it is in categories"}
             </p>
           </div>
           <div className="absolute bottom-0 inset-x-0 h-1 bg-emerald-500" />
@@ -591,7 +470,7 @@ export default function BudgetTracker({
             </h3>
             <div className="flex items-center gap-1.5 mt-1 text-[9px] sm:text-[10px]">
               <span className="text-brand-600 dark:text-brand-400 font-bold">{allocationProgress.toFixed(0)}%</span>
-              <span className="text-slate-400">of cash flow allocated</span>
+              <span className="text-slate-400">of salary in categories</span>
             </div>
           </div>
           <div className="absolute bottom-0 inset-x-0 h-1 bg-brand-500" />
@@ -624,7 +503,7 @@ export default function BudgetTracker({
           <div className="absolute bottom-0 inset-x-0 h-1 bg-rose-500" />
         </div>
 
-        {/* Safe to Spend - personal pay minus personal spending */}
+        {/* Safe to Spend - unspent amounts left inside the categories */}
         <div className="p-3 sm:p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800/80 shadow-sm space-y-2 sm:space-y-3 relative overflow-hidden">
           <div className="flex items-center justify-between">
             <span className="text-[10px] sm:text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Safe to Spend</span>
@@ -637,16 +516,16 @@ export default function BudgetTracker({
               {settings.currency} {safeToSpend.toLocaleString()}
             </h3>
             <p className="text-[9px] sm:text-[10px] text-slate-400 mt-1">
-              {settings.currency} {totalIncome.toLocaleString()} pay − {settings.currency} {totalSpent.toLocaleString()} spent
+              Left inside your {activeBudget.allocations.length} categor{activeBudget.allocations.length === 1 ? "y" : "ies"}
             </p>
           </div>
           <div className="absolute bottom-0 inset-x-0 h-1 bg-amber-500" />
         </div>
       </div>
 
-      {/* 3. Deep Integration & Smart Warnings Container */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        <div className="lg:col-span-2 space-y-6">
+      {/* 3. Budget categories */}
+      <div className="space-y-6">
+        <div className="space-y-6">
           {/* Header of allocations */}
           <div className="flex items-center justify-between">
             <h3 className="text-sm font-extrabold uppercase text-slate-500 tracking-wider flex items-center gap-2">
@@ -785,90 +664,6 @@ export default function BudgetTracker({
           )}
         </div>
 
-        {/* Sidebar panels for budget: Smart Sync with SPayLater & loans */}
-        <div className="space-y-6">
-          <h3 className="text-sm font-extrabold uppercase text-slate-500 tracking-wider flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-amber-500 animate-pulse" />
-            Smart Integrations
-          </h3>
-
-          {/* SPayLater Integration Sync widget */}
-          <div className="p-5 bg-brand-50 dark:bg-gradient-to-br dark:from-brand-950 dark:to-slate-950 text-slate-900 dark:text-white rounded-2xl shadow-md border border-brand-100 dark:border-brand-500/20 relative overflow-hidden">
-            <div className="absolute top-0 right-0 p-8 transform translate-x-4 -translate-y-4 opacity-5 pointer-events-none">
-              <TrendingUp className="w-48 h-48" />
-            </div>
-
-            <div className="space-y-4 relative z-10">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 bg-white dark:bg-brand-500/20 rounded-xl border border-brand-200 dark:border-brand-400/30">
-                  <TrendingUp className="w-4.5 h-4.5 text-brand-600 dark:text-brand-400" />
-                </div>
-                <div>
-                  <h4 className="font-bold text-xs tracking-wide">SPayLater Active Cycle Sync</h4>
-                  <p className="text-[10px] text-brand-700 dark:text-brand-200">Sync purchases due in active cycle</p>
-                </div>
-              </div>
-
-              <div className="p-3 bg-white dark:bg-white/5 rounded-xl border border-brand-100 dark:border-white/10 space-y-1">
-                <span className="text-[9px] uppercase font-bold text-brand-600 dark:text-brand-300 block">Total Due in {activeCycle}:</span>
-                <div className="flex items-baseline justify-between">
-                  <span className="text-lg font-black text-slate-900 dark:text-white">
-                    {settings.currency} {totalSPayLaterDue.toLocaleString()}
-                  </span>
-                  <span className="text-[10px] text-slate-500 dark:text-brand-200">{activeCyclePurchases.length} Purchase items</span>
-                </div>
-              </div>
-
-              {activeBudget.allocations.some(a => a.category.toLowerCase().includes("spaylater")) ? (
-                <div className="p-2.5 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 text-[10px] rounded-xl border border-emerald-200 dark:border-emerald-500/20 flex items-center gap-2">
-                  <Check className="w-4 h-4 shrink-0" />
-                  <span>SPayLater dues successfully integrated in your active budget categories!</span>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleAddSpayLaterRecommendation}
-                  disabled={isSaving}
-                  className="w-full py-2 bg-brand-600 hover:bg-brand-700 text-white rounded-xl text-xs font-bold shadow transition flex items-center justify-center gap-1.5 disabled:opacity-60"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  {isSaving ? "Adding..." : "Add SPayLater to Budget Category"}
-                </button>
-              )}
-            </div>
-          </div>
-
-          {/* Lending portfolio collection statistics */}
-          <div className="p-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800/80 shadow-sm space-y-4">
-            <div className="flex items-center gap-2.5">
-              <div className="p-2 bg-brand-50 dark:bg-brand-900/30 text-brand-600 dark:text-brand-400 rounded-xl">
-                <FileSpreadsheet className="w-4.5 h-4.5" />
-              </div>
-              <div>
-                <h4 className="font-bold text-slate-800 dark:text-slate-200 text-xs">Lending Active Outstanding</h4>
-                <p className="text-[10px] text-slate-400">Receivables tracking</p>
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs p-2.5 bg-slate-50 dark:bg-slate-800/50 rounded-xl">
-                <span className="text-slate-500 font-medium">Active Borrowers:</span>
-                <span className="font-bold text-slate-900 dark:text-white">{activeLoansCount} People</span>
-              </div>
-              <div className="flex items-center justify-between text-xs p-2.5 bg-slate-50 dark:bg-slate-800/50 rounded-xl">
-                <span className="text-slate-500 font-medium">Outstanding Lent:</span>
-                <span className="font-bold text-brand-600 dark:text-brand-400">
-                  {settings.currency} {totalPrincipalLent.toLocaleString()}
-                </span>
-              </div>
-            </div>
-
-            <div className="p-2.5 bg-slate-50 dark:bg-slate-800/40 rounded-xl text-[10px] text-slate-400 dark:text-slate-500 flex items-start gap-2">
-              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5 text-slate-400" />
-              <span>Outstanding borrower payments do not automatically adjust your basic salary, but repayments count toward available personal cash.</span>
-            </div>
-          </div>
-        </div>
       </div>
 
       {/* 4. Spent Log Transactions details */}
@@ -982,7 +777,7 @@ export default function BudgetTracker({
             <form onSubmit={handleSaveIncome} className="p-4 space-y-4">
               <div>
                 <label className="block text-[10px] font-bold uppercase text-slate-400 mb-1">
-                  Base monthly salary ({settings.currency})
+                  Monthly salary ({settings.currency})
                 </label>
                 <input
                   type="number"
@@ -992,65 +787,6 @@ export default function BudgetTracker({
                   placeholder="Your regular salary"
                   className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/50 dark:text-white focus:outline-none focus:ring-1 focus:ring-brand-500"
                 />
-              </div>
-
-              <div className="space-y-2.5">
-                <span className="block text-sm font-semibold text-slate-700 dark:text-slate-200">Pay received (per cutoff)</span>
-                {payRows.map((row, i) => {
-                  const update = (patch: Partial<typeof row>) => setPayRows(rows => rows.map(r => r.id === row.id ? { ...r, ...patch } : r));
-                  return (
-                    <div key={row.id} className="p-3 border border-slate-200 dark:border-slate-700 space-y-2">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-sm font-semibold text-slate-800 dark:text-slate-100">{rangeLabel(row.from, row.to) || `Payday ${i + 1}`}</span>
-                        {payRows.length > 1 && (
-                          <button type="button" onClick={() => setPayRows(rows => rows.filter(r => r.id !== row.id))} aria-label="Remove this payday" className="p-1 text-slate-500 hover:text-red-600">
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        )}
-                      </div>
-                      <div className="grid grid-cols-2 gap-2">
-                        <label className="text-xs text-slate-500 dark:text-slate-400">From
-                          <input type="date" value={row.from} onChange={(e) => update({ from: e.target.value })} className="mt-1 w-full px-2 py-2 border border-slate-200 dark:border-slate-700" />
-                        </label>
-                        <label className="text-xs text-slate-500 dark:text-slate-400">To
-                          <input type="date" value={row.to} onChange={(e) => update({ to: e.target.value })} className="mt-1 w-full px-2 py-2 border border-slate-200 dark:border-slate-700" />
-                        </label>
-                      </div>
-                      <input
-                        type="number"
-                        inputMode="decimal"
-                        value={row.amount}
-                        onChange={(e) => update({ amount: e.target.value })}
-                        placeholder={`Amount received (${settings.currency})`}
-                        aria-label={`Amount received for ${rangeLabel(row.from, row.to) || `payday ${i + 1}`}`}
-                        className="w-full px-3 py-2 border border-slate-200 dark:border-slate-700"
-                      />
-                    </div>
-                  );
-                })}
-                <button
-                  type="button"
-                  onClick={() => setPayRows(rows => [...rows, { id: `payin-${Date.now()}`, from: rows[rows.length - 1]?.from || "", to: rows[rows.length - 1]?.to || "", amount: "" }])}
-                  className="w-full py-2.5 text-sm font-semibold text-brand-600 dark:text-brand-300 border border-dashed border-slate-300 dark:border-slate-600"
-                >
-                  + Add another payday (bonus, OT payout)
-                </button>
-                {(() => {
-                  const received = payRows.reduce((t, r) => t + (Number(r.amount) || 0), 0);
-                  const base = Number(tempSalary) || 0;
-                  return (
-                    <div className="p-3 bg-slate-50 dark:bg-slate-800/60 text-sm space-y-1">
-                      <div className="flex justify-between"><span className="text-slate-600 dark:text-slate-300">Total received</span><strong className="text-slate-900 dark:text-white">{settings.currency} {received.toLocaleString()}</strong></div>
-                      <div className="flex justify-between">
-                        <span className="text-slate-600 dark:text-slate-300">OT / extra</span>
-                        <strong className={received > base ? "text-emerald-700 dark:text-emerald-400" : "text-slate-500"}>{settings.currency} {Math.max(0, received - base).toLocaleString()}</strong>
-                      </div>
-                      {received > 0 && received < base && (
-                        <p className="text-slate-500 dark:text-slate-400">{settings.currency} {(base - received).toLocaleString()} of your base salary still to come.</p>
-                      )}
-                    </div>
-                  );
-                })()}
               </div>
 
               <div className="pt-2 flex justify-end gap-2 text-xs">
@@ -1286,9 +1022,8 @@ export default function BudgetTracker({
               {pastBudgets.length === 0 ? (
                 <p className="py-8 text-center text-sm text-slate-500 dark:text-slate-400">No past months yet. Once a new month starts, last month's totals will show here.</p>
               ) : pastBudgets.map(b => {
-                const pay = b.salary + b.additionalIncome;
                 const spent = b.expenses.reduce((sum, x) => sum + x.amount, 0);
-                const left = pay - spent;
+                const left = b.allocations.reduce((sum, a) => sum + Math.max(0, a.allocatedAmount - a.spentAmount), 0);
                 const open = historyExpanded === b.month;
                 return (
                   <div key={b.id} className="border border-slate-200 dark:border-slate-700">
@@ -1302,18 +1037,10 @@ export default function BudgetTracker({
                         <ChevronRight className={`w-4 h-4 text-slate-500 transition-transform ${open ? "rotate-90" : ""}`} />
                       </div>
                       <div className="grid grid-cols-3 gap-2 text-sm">
-                        <div><span className="block text-slate-500 dark:text-slate-400">Pay</span><span className="font-bold text-slate-900 dark:text-slate-50">{settings.currency} {pay.toLocaleString()}</span></div>
+                        <div><span className="block text-slate-500 dark:text-slate-400">Salary</span><span className="font-bold text-slate-900 dark:text-slate-50">{settings.currency} {b.salary.toLocaleString()}</span></div>
                         <div><span className="block text-slate-500 dark:text-slate-400">Spent</span><span className="font-bold text-slate-900 dark:text-slate-50">{settings.currency} {spent.toLocaleString()}</span></div>
-                        <div><span className="block text-slate-500 dark:text-slate-400">Left</span><span className={`font-bold ${left < 0 ? "text-red-600 dark:text-red-400" : "text-emerald-700 dark:text-emerald-400"}`}>{settings.currency} {left.toLocaleString()}</span></div>
+                        <div><span className="block text-slate-500 dark:text-slate-400">Unspent</span><span className="font-bold text-emerald-700 dark:text-emerald-400">{settings.currency} {left.toLocaleString()}</span></div>
                       </div>
-                      {b.additionalIncome > 0 && (
-                        <span className="block text-sm text-slate-500 dark:text-slate-400">Base {settings.currency} {b.salary.toLocaleString()} · OT +{settings.currency} {b.additionalIncome.toLocaleString()}</span>
-                      )}
-                      {!!b.payEntries?.length && (
-                        <span className="block text-sm text-slate-500 dark:text-slate-400">
-                          {b.payEntries.map(e => `${rangeLabel(e.from, e.to)}: ${settings.currency} ${e.amount.toLocaleString()}`).join(" · ")}
-                        </span>
-                      )}
                     </button>
                     {open && (
                       <div className="px-3 pb-3 space-y-3 border-t border-slate-100 dark:border-slate-800 pt-3">

@@ -956,11 +956,6 @@ export default function App() {
               <BudgetTracker
                 settings={settings}
                 budgetMonth={budgetMonth}
-                activeCycle={activeCycle}
-                availableCycles={availableCycles}
-                customers={customers}
-                purchases={purchases}
-                loans={loans}
               />
             )}
 

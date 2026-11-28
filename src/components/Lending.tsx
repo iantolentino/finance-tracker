@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import html2canvas from "html2canvas-pro";
 import { Loan, LoanPayment, SystemSettings } from "../types";
+import { confirmDialog, notify } from "../dialogs";
 
 interface LendingProps {
   loans: Loan[];
@@ -192,7 +193,7 @@ export default function Lending({
       // was flagging real, correct output as broken).
       console.log("Save as Image diagnostics:", { canvasWidth: canvas.width, canvasHeight: canvas.height, blobSize: blob.size, nodeScrollHeight: node.scrollHeight, isMobile });
       if (canvas.width === 0 || canvas.height === 0) {
-        alert(`Image came out empty (canvas ${canvas.width}x${canvas.height}). Please screenshot this message and send it - it'll help pin down the exact cause.`);
+        notify(`Image came out empty (canvas ${canvas.width}x${canvas.height}). Please screenshot this message and send it - it'll help pin down the exact cause.`, "error");
         return;
       }
 
@@ -218,7 +219,7 @@ export default function Lending({
     } catch (err: any) {
       if (err?.name === "AbortError") return; // user cancelled the share sheet
       console.error("Save as Image failed:", err);
-      alert("Failed to generate image. Please try Print instead.");
+      notify("Failed to generate image. Please try Print instead.", "error");
     } finally {
       if (wasDark) document.documentElement.classList.add("dark");
       setIsSavingImage(false);
@@ -262,7 +263,7 @@ export default function Lending({
       }
       setLoanModal({ open: false, borrowerName: "", contactNumber: "", address: "", principalAmount: 0, loanDate: new Date().toISOString().split("T")[0], dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0], paymentSchedule: "On Due Date", interestType: "Percentage", interestValue: 10, notes: "" });
     } catch (err) {
-      alert("Error saving loan record");
+      notify("Error saving loan record", "error");
     } finally {
       setIsLoading(false);
     }
@@ -270,13 +271,13 @@ export default function Lending({
 
   // Delete Loan
   const handleDeleteLoanClick = async (id: string, borrower: string) => {
-    if (confirm(`Are you sure you want to delete the loan record of ${borrower}? This action is permanent and cannot be undone.`)) {
+    if (await confirmDialog(`Are you sure you want to delete the loan record of ${borrower}? This action is permanent and cannot be undone.`)) {
       setIsLoading(true);
       try {
         await onDeleteLoan(id);
         if (selectedLoanId === id) setSelectedLoanId(null);
       } catch (err) {
-        alert("Error deleting loan record");
+        notify("Error deleting loan record", "error");
       } finally {
         setIsLoading(false);
       }
@@ -303,7 +304,7 @@ export default function Lending({
       }
       setPaymentModal({ open: false, paymentDate: new Date().toISOString().split("T")[0], amountPaid: 0, paymentMethod: "Cash", notes: "" });
     } catch (err) {
-      alert("Error logging loan payment");
+      notify("Error logging loan payment", "error");
     } finally {
       setIsLoading(false);
     }
@@ -311,12 +312,12 @@ export default function Lending({
 
   // Delete Loan Payment
   const handleDeletePaymentClick = async (payId: string) => {
-    if (confirm("Are you sure you want to remove this loan payment record?")) {
+    if (await confirmDialog("Are you sure you want to remove this loan payment record?")) {
       setIsLoading(true);
       try {
         await onDeleteLoanPayment(selectedLoanId!, payId);
       } catch (err) {
-        alert("Error deleting payment record");
+        notify("Error deleting payment record", "error");
       } finally {
         setIsLoading(false);
       }

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, Suspense } from "react";
-import { motion, AnimatePresence } from "motion/react";
+import { motion, AnimatePresence, useAnimate } from "motion/react";
 import {
   LayoutDashboard,
   CreditCard,
@@ -27,6 +27,7 @@ import {
 
 import { api, getAuthToken, setAuthToken, getDisplayName, setDisplayName } from "./api";
 import { Customer, Purchase, Payment, Loan, SystemSettings, ActivityLog, BackupRecord, CreditCardEntry } from "./types";
+import { confirmDialog, notify } from "./dialogs";
 
 // Components
 // Tab chunks are lazy, but preloaded right after login (see effect below):
@@ -58,12 +59,16 @@ export default function App() {
   // Authentication states
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(false);
   const [isVerifyingAuth, setIsVerifyingAuth] = useState<boolean>(true);
-  const [loginUsername, setLoginUsername] = useState("");
+  // Remembered on this device so a phone login is just the password.
+  const [loginUsername, setLoginUsername] = useState(() => { try { return localStorage.getItem("pfms-last-username") || ""; } catch { return ""; } });
   const [loginPassword, setLoginPassword] = useState("");
   const [showLoginPass, setShowLoginPass] = useState(false);
   const [loginError, setLoginError] = useState("");
-  const [loginAttempt, setLoginAttempt] = useState(0);
+  const [hadRememberedUser] = useState(() => !!loginUsername);
   const [loggingIn, setLoggingIn] = useState(false);
+  const [capsLockOn, setCapsLockOn] = useState(false);
+  // Shake the form in place (no remount) so focus and the phone keyboard stay put.
+  const [loginFormRef, animateLoginForm] = useAnimate();
   const [displayName, setDisplayNameState] = useState("");
 
   // System states
@@ -236,25 +241,27 @@ export default function App() {
     try {
       const loginRes = await api.login(loginUsername, loginPassword);
       if (loginRes.success) {
+        try { localStorage.setItem("pfms-last-username", loginUsername); } catch { /* storage may be disabled */ }
         setAuthToken(loginRes.token);
         setDisplayName(loginRes.displayName);
         setDisplayNameState(loginRes.displayName);
         setIsAuthenticated(true);
         await loadAllData();
-        setLoginUsername("");
         setLoginPassword("");
       }
     } catch (err: any) {
       setLoginError(err.message || "Invalid username or password!");
-      setLoginAttempt(n => n + 1);
+      setLoginPassword("");
+      document.getElementById("login-password")?.focus();
+      if (loginFormRef.current) animateLoginForm(loginFormRef.current, { x: [0, -8, 8, -5, 5, 0] }, { duration: 0.35 });
     } finally {
       setLoggingIn(false);
     }
   };
 
   // Logout handler
-  const handleLogout = () => {
-    if (confirm("Are you sure you want to log out of the system?")) {
+  const handleLogout = async () => {
+    if (await confirmDialog("Are you sure you want to log out of the system?")) {
       setAuthToken(null);
       setDisplayName(null);
       setIsAuthenticated(false);
@@ -486,7 +493,7 @@ export default function App() {
       await handleUpdateSettings({ theme: nextTheme });
     } catch (err: any) {
       setSettings(prev => ({ ...prev, theme: prev.theme === "dark" ? "light" : "dark" }));
-      alert(err.message || "Failed to save theme preference - check your connection and try again.");
+      notify(err.message || "Failed to save theme preference - check your connection and try again.", "error");
     }
   };
 
@@ -564,11 +571,9 @@ export default function App() {
   // Verified loader spinner
   if (isVerifyingAuth) {
     return (
-      <div className="flex h-screen w-screen flex-col items-center justify-center bg-slate-50 gap-4">
-        <div className="w-12 h-12 border-4 border-brand-600 border-t-transparent rounded-full animate-spin" />
-        <span className="text-xs font-semibold text-slate-500 uppercase tracking-widest animate-pulse">
-          Securing Workspace Environment...
-        </span>
+      <div className="flex h-dvh w-full flex-col items-center justify-center bg-slate-50 dark:bg-slate-950 gap-4">
+        <div className="w-10 h-10 border-4 border-brand-600 border-t-transparent rounded-full animate-spin" />
+        <span className="text-sm text-slate-600 dark:text-slate-300">Loading…</span>
       </div>
     );
   }
@@ -589,18 +594,13 @@ export default function App() {
               <div className="inline-flex p-3 bg-brand-50 dark:bg-brand-900 text-brand-600 dark:text-brand-200 rounded-2xl">
                 <Building className="w-7 h-7" />
               </div>
-              <h2 className="text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">PFMS Workspace</h2>
-              <p className="text-sm text-slate-600 dark:text-slate-300">Sign in to continue</p>
+              <h2 className="text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
+                {hadRememberedUser ? "Welcome back" : "PFMS Workspace"}
+              </h2>
+              <p className="text-sm text-slate-600 dark:text-slate-300">Sign in to your finance tracker</p>
             </div>
 
-            {/* Keyed on the attempt count so a failed login shakes once, then rests. */}
-            <motion.form
-              key={loginAttempt}
-              onSubmit={handleLoginSubmit}
-              animate={loginAttempt ? { x: [0, -8, 8, -5, 5, 0] } : undefined}
-              transition={{ duration: 0.35 }}
-              className="space-y-4"
-            >
+            <form ref={loginFormRef} onSubmit={handleLoginSubmit} className="space-y-4">
               <div>
                 <label htmlFor="login-username" className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-1.5">
                   Username
@@ -614,7 +614,7 @@ export default function App() {
                     autoComplete="username"
                     autoCapitalize="none"
                     value={loginUsername}
-                    onChange={(e) => setLoginUsername(e.target.value)}
+                    onChange={(e) => { setLoginUsername(e.target.value); setLoginError(""); }}
                     placeholder="Your username"
                     className={inputCls}
                   />
@@ -633,7 +633,9 @@ export default function App() {
                     required
                     autoComplete="current-password"
                     value={loginPassword}
-                    onChange={(e) => setLoginPassword(e.target.value)}
+                    onChange={(e) => { setLoginPassword(e.target.value); setLoginError(""); }}
+                    onKeyUp={(e) => setCapsLockOn(e.getModifierState("CapsLock"))}
+                    autoFocus={!!loginUsername}
                     placeholder="Your password"
                     aria-invalid={!!loginError}
                     className={`${inputCls} pr-12`}
@@ -647,6 +649,7 @@ export default function App() {
                     {showLoginPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
                 </div>
+                {capsLockOn && <p className="mt-1.5 text-sm text-amber-700 dark:text-amber-300">Caps Lock is on</p>}
               </div>
 
               {loginError && (
@@ -663,7 +666,7 @@ export default function App() {
               >
                 {loggingIn ? "Signing in..." : "Sign in"}
               </button>
-            </motion.form>
+            </form>
           </div>
         </motion.div>
       </div>
@@ -686,7 +689,7 @@ export default function App() {
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col lg:flex-row relative">
       {/* Mobile Top Header (collapsible drawer toggle) */}
       <div className="lg:hidden flex items-center justify-between bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 p-4 shrink-0 print:hidden">
-        <span className="text-xs font-bold uppercase tracking-wider">{settings.personalBusinessName}</span>
+        <span className="min-w-0 truncate text-base font-bold">{settings.personalBusinessName}</span>
         <div className="flex items-center gap-2">
           <button
             onClick={() => setSearchOpen(true)}

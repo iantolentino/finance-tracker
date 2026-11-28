@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { MonthlyBudget, BudgetAllocation, BudgetExpense, SystemSettings, Customer, Purchase, Loan } from "../types";
 import { api } from "../api";
+import { confirmDialog, notify } from "../dialogs";
 
 const DEFAULT_CATEGORIES = ["Work", "Personal", "House Bills", "Savings", "Dates"];
 
@@ -133,7 +134,7 @@ export default function BudgetTracker({
       });
       setIncomeModalOpen(false);
     } catch (err: any) {
-      alert(err.message || "Failed to update salary configuration.");
+      notify(err.message || "Failed to update salary configuration.", "error");
     } finally {
       setIsSaving(false);
     }
@@ -184,7 +185,7 @@ export default function BudgetTracker({
       });
       setAllocModalOpen(false);
     } catch (err: any) {
-      alert(err.message || "Failed to save allocation.");
+      notify(err.message || "Failed to save allocation.", "error");
     } finally {
       setIsSaving(false);
     }
@@ -192,13 +193,13 @@ export default function BudgetTracker({
 
   // Handle deleting allocation
   const handleDeleteAllocation = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this budget category? This will also remove any logged expenses in this category!")) return;
+    if (!await confirmDialog("Are you sure you want to delete this budget category? This will also remove any logged expenses in this category!")) return;
     setIsSaving(true);
     try {
       const updated = await api.deleteBudgetAllocation(id, budgetMonth);
       setBudgets(prev => prev.map(b => b.month === budgetMonth ? updated : b));
     } catch (err: any) {
-      alert(err.message || "Failed to delete allocation.");
+      notify(err.message || "Failed to delete allocation.", "error");
     } finally {
       setIsSaving(false);
     }
@@ -209,7 +210,8 @@ export default function BudgetTracker({
     setExpenseAllocId(allocationId || (activeBudget.allocations[0]?.id || ""));
     setExpenseName("");
     setExpenseAmount("");
-    setExpenseDate(new Date().toISOString().split("T")[0]);
+    const now = new Date();
+    setExpenseDate(`${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`);
     setExpenseNotes("");
     setExpenseModalOpen(true);
   };
@@ -233,7 +235,7 @@ export default function BudgetTracker({
       setBudgets(prev => prev.map(b => b.month === budgetMonth ? updated : b));
       setExpenseModalOpen(false);
     } catch (err: any) {
-      alert(err.message || "Failed to log expense.");
+      notify(err.message || "Failed to log expense.", "error");
     } finally {
       setIsSaving(false);
     }
@@ -241,13 +243,13 @@ export default function BudgetTracker({
 
   // Handle deleting an expense
   const handleDeleteExpense = async (id: string) => {
-    if (!confirm("Are you sure you want to delete this expense transaction?")) return;
+    if (!await confirmDialog("Are you sure you want to delete this expense transaction?")) return;
     setIsSaving(true);
     try {
       const updated = await api.deleteBudgetExpense(id, budgetMonth);
       setBudgets(prev => prev.map(b => b.month === budgetMonth ? updated : b));
     } catch (err: any) {
-      alert(err.message || "Failed to delete expense.");
+      notify(err.message || "Failed to delete expense.", "error");
     } finally {
       setIsSaving(false);
     }
@@ -272,7 +274,7 @@ export default function BudgetTracker({
       });
       setRolloverModalOpen(false);
     } catch (err: any) {
-      alert(err.message || "Rollover failed.");
+      notify(err.message || "Rollover failed.", "error");
     } finally {
       setIsSaving(false);
     }
@@ -308,9 +310,9 @@ export default function BudgetTracker({
         allocatedAmount: totalSPayLaterDue
       });
       setBudgets(prev => prev.map(b => b.month === budgetMonth ? updated : b));
-      alert(`Success! Added 'SPayLater Bill (${activeCycle})' with a budget of ${settings.currency} ${totalSPayLaterDue.toLocaleString()}!`);
+      notify(`Success! Added 'SPayLater Bill (${activeCycle})' with a budget of ${settings.currency} ${totalSPayLaterDue.toLocaleString()}!`, "success");
     } catch (err: any) {
-      alert(err.message || "Failed to add allocation.");
+      notify(err.message || "Failed to add allocation.", "error");
     } finally {
       setIsSaving(false);
     }
@@ -331,7 +333,7 @@ export default function BudgetTracker({
         setBudgets(prev => prev.some(b => b.month === budgetMonth) ? prev.map(b => b.month === budgetMonth ? u : b) : [...prev, u]);
       }
     } catch (err: any) {
-      alert(err.message || "Failed to add default categories.");
+      notify(err.message || "Failed to add default categories.", "error");
     } finally {
       setIsSaving(false);
     }
@@ -440,6 +442,29 @@ export default function BudgetTracker({
           </button>
         </div>
       </div>
+
+      {/* Left this month: the one number most visits are for. */}
+      {totalIncome > 0 && (
+        <div className="p-5 bg-white dark:bg-slate-900 border border-slate-100 dark:border-slate-800/80 space-y-3">
+          <div className="flex items-end justify-between gap-4">
+            <div>
+              <span className="block text-sm font-semibold text-slate-600 dark:text-slate-300">Left this month</span>
+              <span className={`block text-3xl font-black tracking-tight ${totalIncome - totalSpent < 0 ? "text-red-600 dark:text-red-400" : "text-slate-950 dark:text-white"}`}>
+                {settings.currency} {(totalIncome - totalSpent).toLocaleString()}
+              </span>
+            </div>
+            <span className="text-sm text-slate-600 dark:text-slate-300 text-right">
+              Spent {settings.currency} {totalSpent.toLocaleString()}<br />of {settings.currency} {totalIncome.toLocaleString()}
+            </span>
+          </div>
+          <div className="h-2.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all ${totalSpent > totalIncome ? "bg-red-500" : totalSpent / totalIncome > 0.85 ? "bg-amber-500" : "bg-emerald-500"}`}
+              style={{ width: `${Math.min(100, (totalSpent / totalIncome) * 100)}%` }}
+            />
+          </div>
+        </div>
+      )}
 
       {/* 2. Visual Statistics & Bento Grid Indicators - 2-up even on the
           smallest phones, 3-up from small tablets, so this doesn't take up
@@ -559,7 +584,7 @@ export default function BudgetTracker({
               </div>
               <h4 className="text-sm font-bold text-slate-800 dark:text-slate-200">No categories yet</h4>
               <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-                Start with {DEFAULT_CATEGORIES.join(", ")}, then tap a category's edit button to set its budget.
+                Start with {DEFAULT_CATEGORIES.join(", ")}, then tap a category to set its budget.
               </p>
               <div className="pt-2 flex flex-wrap justify-center gap-2">
                 <button
@@ -587,33 +612,40 @@ export default function BudgetTracker({
                 return (
                   <div
                     key={alloc.id}
-                    className="bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-100 dark:border-slate-800/80 shadow-sm flex flex-col justify-between hover:shadow-md transition space-y-4"
+                    role="button"
+                    tabIndex={0}
+                    aria-label={alloc.allocatedAmount > 0 ? `Log spending in ${alloc.category}` : `Set budget for ${alloc.category}`}
+                    onClick={() => alloc.allocatedAmount > 0 ? openExpenseModal(alloc.id) : openAllocModal(alloc)}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } }}
+                    className="cursor-pointer bg-white dark:bg-slate-900 rounded-2xl p-4 border border-slate-100 dark:border-slate-800/80 shadow-sm flex flex-col justify-between hover:border-brand-500 active:scale-[0.99] transition space-y-4"
                   >
                     {/* Allocation Card Header */}
                     <div className="flex items-start justify-between gap-2">
                       <div className="space-y-0.5">
-                        <h4 className="font-bold text-slate-900 dark:text-slate-100 text-xs shrink-0 truncate">
+                        <h4 className="font-bold text-slate-900 dark:text-slate-100 text-base shrink-0 truncate">
                           {alloc.category}
                         </h4>
                         <span className="text-[10px] text-slate-400 font-medium block">
                           Budget: {settings.currency} {alloc.allocatedAmount.toLocaleString()}
                         </span>
                       </div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5" onClick={(e) => e.stopPropagation()}>
                         <button
                           onClick={() => openAllocModal(alloc)}
+                          aria-label={`Edit ${alloc.category}`}
                           className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-brand-600 rounded-lg transition"
                           title="Edit Category Name / Amount"
                         >
-                          <Edit2 className="w-3 h-3" />
+                          <Edit2 className="w-4 h-4" />
                         </button>
                         <button
                           onClick={() => handleDeleteAllocation(alloc.id)}
+                          aria-label={`Delete ${alloc.category}`}
                           disabled={isSaving}
                           className="p-1 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-red-600 rounded-lg transition disabled:opacity-50"
                           title="Delete Category"
                         >
-                          <Trash2 className="w-3 h-3" />
+                          <Trash2 className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -649,16 +681,17 @@ export default function BudgetTracker({
 
                     {/* Quick Add Expense inside this specific Category */}
                     <div className="pt-2 border-t border-slate-50 dark:border-slate-800/50 flex items-center justify-between">
-                      <span className="text-[10px] text-slate-400 italic">
-                        {isOverBudget ? "Over budget limit" : `${settings.currency} ${(alloc.allocatedAmount - alloc.spentAmount).toLocaleString()} left`}
+                      <span className={`text-sm font-semibold ${isOverBudget ? "text-red-600 dark:text-red-400" : "text-slate-700 dark:text-slate-200"}`}>
+                        {alloc.allocatedAmount === 0
+                          ? "No budget set"
+                          : isOverBudget
+                          ? `Over by ${settings.currency} ${(alloc.spentAmount - alloc.allocatedAmount).toLocaleString()}`
+                          : `${settings.currency} ${(alloc.allocatedAmount - alloc.spentAmount).toLocaleString()} left`}
                       </span>
-                      <button
-                        onClick={() => openExpenseModal(alloc.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/20 rounded-lg transition"
-                      >
-                        <Plus className="w-3 h-3" />
-                        Log Expense
-                      </button>
+                      <span className="inline-flex items-center gap-1 text-sm font-bold text-brand-600 dark:text-brand-300">
+                        <Plus className="w-4 h-4" />
+                        {alloc.allocatedAmount === 0 ? "Set budget" : "Log spending"}
+                      </span>
                     </div>
                   </div>
                 );

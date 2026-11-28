@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { SystemSettings, ActivityLog, BackupRecord } from "../types";
 import { api } from "../api";
+import { confirmDialog, notify } from "../dialogs";
 
 interface SettingsProps {
   settings: SystemSettings;
@@ -61,9 +62,9 @@ export default function Settings({
     setIsSavingProfile(true);
     try {
       await onUpdateDisplayName(profileName.trim());
-      alert("Profile name updated!");
+      notify("Profile name updated!", "success");
     } catch (err: any) {
-      alert(err.message || "Failed to update profile name.");
+      notify(err.message || "Failed to update profile name.", "error");
     } finally {
       setIsSavingProfile(false);
     }
@@ -113,9 +114,9 @@ export default function Settings({
         defaultDueDate,
         backupPreference
       });
-      alert("System configurations successfully saved!");
+      notify("System configurations successfully saved!", "success");
     } catch (err) {
-      alert("Failed to save settings.");
+      notify("Failed to save settings.", "error");
     } finally {
       setIsSavingSettings(false);
     }
@@ -125,11 +126,11 @@ export default function Settings({
   const handlePasswordChange = async (e: React.FormEvent) => {
     e.preventDefault();
     if (newPassword !== confirmPassword) {
-      alert("New passwords do not match!");
+      notify("New passwords do not match!", "error");
       return;
     }
     if (newPassword.length < 4) {
-      alert("Password must be at least 4 characters long.");
+      notify("Password must be at least 4 characters long.", "error");
       return;
     }
     setIsChangingPass(true);
@@ -138,9 +139,9 @@ export default function Settings({
       setOldPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      alert("Password successfully updated!");
+      notify("Password successfully updated!", "success");
     } catch (err: any) {
-      alert(err.message || "Incorrect current password");
+      notify(err.message || "Incorrect current password", "error");
     } finally {
       setIsChangingPass(false);
     }
@@ -154,10 +155,10 @@ export default function Settings({
       if (res.success) {
         await onRefreshBackups();
         await onRefreshLogs();
-        alert("System backup file generated successfully!");
+        notify("System backup file generated successfully!", "success");
       }
     } catch (err) {
-      alert("Failed to generate backup.");
+      notify("Failed to generate backup.", "error");
     } finally {
       setIsCreatingBackup(false);
     }
@@ -165,16 +166,16 @@ export default function Settings({
 
   // Handle Restore Backup
   const handleRestoreBackup = async (id: string, name: string) => {
-    if (confirm(`CRITICAL: Restoring backup "${name}" will overwrite all current system data! Are you absolutely sure you want to proceed?`)) {
+    if (await confirmDialog(`CRITICAL: Restoring backup "${name}" will overwrite all current system data! Are you absolutely sure you want to proceed?`)) {
       setIsRestoringBackup(id);
       try {
         const res = await api.restoreBackup(id);
         if (res.success) {
-          alert("System successfully restored! Reloading workspace...");
+          await notify("System successfully restored! Reloading workspace...", "success");
           window.location.reload();
         }
       } catch (err) {
-        alert("Failed to restore backup.");
+        notify("Failed to restore backup.", "error");
       } finally {
         setIsRestoringBackup(null);
       }
@@ -183,7 +184,7 @@ export default function Settings({
 
   // Handle Delete Backup
   const handleDeleteBackup = async (id: string) => {
-    if (confirm(`Are you sure you want to permanently delete this backup file?`)) {
+    if (await confirmDialog(`Are you sure you want to permanently delete this backup file?`)) {
       setIsDeletingBackup(id);
       try {
         const res = await api.deleteBackup(id);
@@ -192,7 +193,7 @@ export default function Settings({
           await onRefreshLogs();
         }
       } catch (err) {
-        alert("Failed to delete backup file.");
+        notify("Failed to delete backup file.", "error");
       } finally {
         setIsDeletingBackup(null);
       }
@@ -221,7 +222,7 @@ export default function Settings({
       document.body.removeChild(a);
       window.URL.revokeObjectURL(url);
     } catch (err: any) {
-      alert("Failed to export database: " + err.message);
+      notify("Failed to export database: " + err.message, "error");
     }
   };
 
@@ -237,21 +238,21 @@ export default function Settings({
         try {
           json = JSON.parse(event.target?.result as string);
         } catch (parseErr) {
-          alert("Failed to parse file. Please upload a valid JSON file.");
+          notify("Failed to parse file. Please upload a valid JSON file.", "error");
           return;
         }
 
-        if (confirm("Importing this JSON will overwrite your current active records! Are you sure you want to import?")) {
+        if (await confirmDialog("Importing this JSON will overwrite your current active records! Are you sure you want to import?")) {
           const res = await api.importBackup(json);
           if (res.success) {
-            alert("External system JSON successfully imported! Reloading workspace...");
+            await notify("External system JSON successfully imported! Reloading workspace...", "success");
             window.location.reload();
           } else {
-            alert("Import failed. No success response received from the server.");
+            notify("Import failed. No success response received from the server.", "success");
           }
         }
       } catch (err: any) {
-        alert("Import failed: " + (err.message || "Unknown error occurred. Must be a valid PFMS export JSON file."));
+        notify("Import failed: " + (err.message || "Unknown error occurred. Must be a valid PFMS export JSON file."), "error");
       }
     };
     reader.readAsText(file);
@@ -261,18 +262,18 @@ export default function Settings({
 
   // Handle 1-Click SPayLater Seeder
   const handleSeedSPayLater = async () => {
-    if (confirm("Seeding this data will overwrite all current active SPayLater records with your custom table summary (Ian, Shannen, Claudine, etc.)! Are you sure you want to proceed?")) {
+    if (await confirmDialog("Seeding this data will overwrite all current active SPayLater records with your custom table summary (Ian, Shannen, Claudine, etc.)! Are you sure you want to proceed?")) {
       setIsSeeding(true);
       try {
         const res = await api.seedSPayLater();
         if (res.success) {
-          alert("SPayLater summary data successfully seeded into your workspace! Reloading workspace...");
+          await notify("SPayLater summary data successfully seeded into your workspace! Reloading workspace...", "success");
           window.location.reload();
         } else {
-          alert("Seeding failed. Please check if spaylater_import.json is present on the server.");
+          notify("Seeding failed. Please check if spaylater_import.json is present on the server.", "error");
         }
       } catch (err) {
-        alert("An error occurred while seeding sample data.");
+        notify("An error occurred while seeding sample data.", "error");
       } finally {
         setIsSeeding(false);
       }

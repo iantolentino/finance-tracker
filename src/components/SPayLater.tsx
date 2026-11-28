@@ -21,6 +21,7 @@ import {
   Download
 } from "lucide-react";
 import { Customer, Purchase, Payment, SystemSettings } from "../types";
+import { confirmDialog, notify } from "../dialogs";
 
 // "<prefix>-<ms>" -> ms (0 if the id isn't in that shape).
 const idTime = (id: string) => Number(id.split("-")[1]) || 0;
@@ -42,6 +43,37 @@ export const addDueMonths = (dateStr: string, k: number) => {
   const lastOfTarget = new Date(y, m + k, 0).getDate();
   const isEndOfMonth = d === new Date(y, m, 0).getDate();
   return toLocalDateStr(new Date(y, m - 1 + k, isEndOfMonth ? lastOfTarget : Math.min(d, lastOfTarget)));
+};
+
+const parseLocalDate = (dateStr: string) => {
+  const [y, m, d] = dateStr.split("-").map(Number);
+  return new Date(y, m - 1, d);
+};
+
+const shortDate = (dateStr: string) =>
+  parseLocalDate(dateStr).toLocaleDateString("en-PH", { month: "short", day: "numeric", year: "numeric" });
+
+// Urgency label for a purchase's due date; null when there's nothing left to collect.
+const dueStatus = (dueDate: string, hasBalance: boolean): { text: string; cls: string } | null => {
+  if (!dueDate) return null;
+  if (!hasBalance) return { text: `Due ${shortDate(dueDate)}`, cls: "text-slate-500 dark:text-slate-400" };
+  const today = new Date();
+  const days = Math.round((parseLocalDate(dueDate).getTime() - new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) / 86400000);
+  if (days < 0) return { text: `Overdue ${-days} day${days === -1 ? "" : "s"}`, cls: "text-red-600 dark:text-red-400 font-bold" };
+  if (days === 0) return { text: "Due today", cls: "text-amber-600 dark:text-amber-400 font-bold" };
+  if (days <= 7) return { text: `Due in ${days} day${days === 1 ? "" : "s"}`, cls: "text-amber-600 dark:text-amber-400 font-semibold" };
+  return { text: `Due ${shortDate(dueDate)}`, cls: "text-slate-600 dark:text-slate-300" };
+};
+
+const CUSTOMER_PREVIEW_COUNT = 10;
+
+const monthsPaid = (p: Purchase) => Math.min(p.installmentMonths, p.installmentsPaid || 0);
+const isInstallment = (p: Purchase) => p.installmentMonths > 1;
+// Installments: the next unpaid month's due date ("" once every month is marked paid).
+const nextDueDate = (p: Purchase) => {
+  if (!isInstallment(p) || !p.dueDate) return p.dueDate;
+  const paid = monthsPaid(p);
+  return paid >= p.installmentMonths ? "" : addDueMonths(p.dueDate, paid);
 };
 
 interface SPayLaterProps {
@@ -90,6 +122,8 @@ export default function SPayLater({
   // Search & filter state
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<string>("All");
+  const [showAllCustomers, setShowAllCustomers] = useState(false);
+  const [installmentEdit, setInstallmentEdit] = useState<{ purchase: Purchase; paid: number; recordPayment: boolean; method: string } | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(initialSelectedCustomerId ?? null);
   const customerDetailRef = useRef<HTMLDivElement>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(Boolean(initialSelectedCustomerId));
@@ -239,7 +273,7 @@ export default function SPayLater({
       }
       setCustomerModal({ open: false, fullName: "", contactNumber: "", messengerLink: "", notes: "", carriedOverBalance: 0 });
     } catch (err) {
-      alert("Error saving customer");
+      notify("Error saving customer", "error");
     } finally {
       setIsLoading(false);
     }
@@ -247,16 +281,62 @@ export default function SPayLater({
 
   // Delete Customer
   const handleDeleteCustomerClick = async (id: string, name: string) => {
-    if (confirm(`Are you sure you want to delete ${name}? This will clear all active purchases and payments for this customer.`)) {
+    if (await confirmDialog(`Are you sure you want to delete ${name}? This will clear all active purchases and payments for this customer.`)) {
       setIsLoading(true);
       try {
         await onDeleteCustomer(id);
         if (selectedCustomerId === id) setSelectedCustomerId(null);
       } catch (err) {
-        alert("Error deleting customer");
+        notify("Error deleting customer", "error");
       } finally {
         setIsLoading(false);
       }
+    }
+  };
+
+  const openEditPurchase = (p: Purchase) => setPurchaseModal({
+    open: true, editId: p.id, itemName: p.itemName, description: p.description, quantity: p.quantity,
+    originalCost: p.originalCost, totalAmount: p.totalAmount, dueDate: p.dueDate,
+    installmentMonths: p.installmentMonths, remarks: p.remarks
+  });
+
+  const openEditPayment = (py: Payment) => setPaymentModal({
+    open: true, editId: py.id, paymentDate: py.paymentDate, amountPaid: py.amountPaid,
+    paymentMethod: py.paymentMethod, notes: py.notes
+  });
+
+  // Mark how many installment months are paid; optionally log the catch-up payment
+  // so the customer's balance matches (balances are always computed from payments).
+  const handleSaveInstallments = async () => {
+    if (!installmentEdit) return;
+    const { purchase, paid, recordPayment, method } = installmentEdit;
+    const before = monthsPaid(purchase);
+    const newlyPaid = paid - before;
+    const amount = Math.round((purchase.totalAmount / purchase.installmentMonths) * newlyPaid * 100) / 100;
+    setIsLoading(true);
+    try {
+      await onEditPurchase(purchase.id, { installmentsPaid: paid });
+      if (recordPayment && newlyPaid > 0) {
+        try {
+          await onAddPayment({
+            customerId: purchase.customerId,
+            paymentDate: toLocalDateStr(new Date()),
+            amountPaid: amount,
+            paymentMethod: method,
+            notes: `${purchase.itemName}: month${newlyPaid > 1 ? "s" : ""} ${before + 1}${newlyPaid > 1 ? `-${paid}` : ""} of ${purchase.installmentMonths}`
+          });
+        } catch {
+          notify(`Months updated, but the ${formatCurrency(amount)} payment was not recorded. Add it from Record Payment.`, "error");
+          setInstallmentEdit(null);
+          return;
+        }
+      }
+      notify(`${purchase.itemName}: ${paid} of ${purchase.installmentMonths} months paid`, "success");
+      setInstallmentEdit(null);
+    } catch {
+      notify("Could not update installment progress", "error");
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -285,7 +365,7 @@ export default function SPayLater({
       }
       setPurchaseModal({ open: false, itemName: "", description: "", quantity: 1, originalCost: 0, totalAmount: 0, dueDate: defaultDueDate(), installmentMonths: 1, remarks: "" });
     } catch (err) {
-      alert("Error saving purchase");
+      notify("Error saving purchase", "error");
     } finally {
       setIsLoading(false);
     }
@@ -293,12 +373,12 @@ export default function SPayLater({
 
   // Delete Purchase
   const handleDeletePurchaseClick = async (id: string) => {
-    if (confirm("Are you sure you want to delete this purchase item?")) {
+    if (await confirmDialog("Are you sure you want to delete this purchase item?")) {
       setIsLoading(true);
       try {
         await onDeletePurchase(id);
       } catch (err) {
-        alert("Error deleting purchase");
+        notify("Error deleting purchase", "error");
       } finally {
         setIsLoading(false);
       }
@@ -326,7 +406,7 @@ export default function SPayLater({
       }
       setPaymentModal({ open: false, paymentDate: toLocalDateStr(new Date()), amountPaid: 0, paymentMethod: "GCash", notes: "" });
     } catch (err) {
-      alert("Error saving payment");
+      notify("Error saving payment", "error");
     } finally {
       setIsLoading(false);
     }
@@ -334,12 +414,12 @@ export default function SPayLater({
 
   // Delete Payment
   const handleDeletePaymentClick = async (id: string) => {
-    if (confirm("Are you sure you want to remove this payment record?")) {
+    if (await confirmDialog("Are you sure you want to remove this payment record?")) {
       setIsLoading(true);
       try {
         await onDeletePayment(id);
       } catch (err) {
-        alert("Error removing payment");
+        notify("Error removing payment", "error");
       } finally {
         setIsLoading(false);
       }
@@ -354,7 +434,7 @@ export default function SPayLater({
       setCompleteCycleConfirmOpen(false);
       setSelectedCustomerId(null);
     } catch (err) {
-      alert("Error completing billing cycle");
+      notify("Error completing billing cycle", "error");
     } finally {
       setIsLoading(false);
     }
@@ -514,7 +594,7 @@ export default function SPayLater({
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch (error) {
       console.error("Statement image export failed:", error);
-      alert("Could not save the statement image. Please try again or use Print Statement.");
+      notify("Could not save the statement image. Please try again or use Print Statement.", "error");
     } finally {
       setIsSavingImage(false);
     }
@@ -569,13 +649,13 @@ export default function SPayLater({
             </div>
 
             {/* Customers list container */}
-            <div className="space-y-2 overflow-y-auto max-h-[420px] pr-1">
+            <div className="space-y-2">
               {filteredCustomers.length === 0 ? (
                 <div className="text-center py-12 text-xs text-slate-300">
                   No customers found matching search filters.
                 </div>
               ) : (
-                filteredCustomers.map((c) => (
+                (showAllCustomers || searchQuery ? filteredCustomers : filteredCustomers.slice(0, CUSTOMER_PREVIEW_COUNT)).map((c) => (
                   <div
                     key={c.id}
                     onClick={() => selectCustomer(c.id)}
@@ -621,6 +701,14 @@ export default function SPayLater({
                 ))
               )}
             </div>
+            {!searchQuery && filteredCustomers.length > CUSTOMER_PREVIEW_COUNT && (
+              <button
+                onClick={() => setShowAllCustomers(v => !v)}
+                className="w-full py-2.5 text-sm font-semibold text-brand-600 dark:text-brand-300 border border-slate-200 dark:border-slate-700"
+              >
+                {showAllCustomers ? "Show recent only" : `Show all ${filteredCustomers.length} customers`}
+              </button>
+            )}
           </div>
 
           {/* Mini Totals Summary Card */}
@@ -793,7 +881,62 @@ export default function SPayLater({
                       No active purchases added yet. Click &quot;Add Purchase&quot; to log items.
                     </div>
                   ) : (
-                    <table className="w-full text-left border-collapse text-xs">
+                    <>
+                    {/* Phones: stacked cards. */}
+                    <ul className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                      {selectedCustomerInfo.purchases.map((p) => {
+                        const due = dueStatus(nextDueDate(p), selectedCustomerInfo.remainingBalance > 0);
+                        return (
+                          <li key={p.id} className="py-3 flex gap-3">
+                            <div className="flex-1 min-w-0 space-y-1">
+                              <div className="flex items-baseline justify-between gap-3">
+                                <span className="font-bold text-base text-slate-900 dark:text-slate-50 truncate">{p.itemName}</span>
+                                <span className="font-bold text-base text-slate-900 dark:text-slate-50 shrink-0">{formatCurrency(p.totalAmount)}</span>
+                              </div>
+                              {p.description && <p className="text-sm text-slate-600 dark:text-slate-300">{p.description}</p>}
+                              <p className="text-sm text-slate-500 dark:text-slate-400">
+                                Bought {shortDate(p.purchaseDate)}{p.quantity > 1 && ` · ${formatCurrency(p.originalCost)} × ${p.quantity}`}
+                              </p>
+                              {p.installmentMonths > 1 && (
+                                <p className="text-sm text-slate-600 dark:text-slate-300">
+                                  {formatCurrency(p.totalAmount / p.installmentMonths)}/mo × {p.installmentMonths}
+                                  {p.dueDate && <> · last due {shortDate(addDueMonths(p.dueDate, p.installmentMonths - 1))}</>}
+                                </p>
+                              )}
+                              {due && <p className={`text-sm flex items-center gap-1 ${due.cls}`}><Calendar className="w-3.5 h-3.5" /> {isInstallment(p) && monthsPaid(p) > 0 ? "Next: " : ""}{due.text}</p>}
+                              {isInstallment(p) && (
+                                <div className="pt-1 space-y-1.5">
+                                  <div className="flex items-center justify-between gap-2 text-sm">
+                                    <span className={monthsPaid(p) >= p.installmentMonths ? "font-bold text-emerald-700 dark:text-emerald-400" : "text-slate-700 dark:text-slate-200"}>
+                                      {monthsPaid(p) >= p.installmentMonths ? `All ${p.installmentMonths} months paid` : `${monthsPaid(p)} of ${p.installmentMonths} months paid`}
+                                    </span>
+                                    <button
+                                      onClick={() => setInstallmentEdit({ purchase: p, paid: monthsPaid(p), recordPayment: true, method: "GCash" })}
+                                      className="px-2.5 py-1.5 text-sm font-semibold text-brand-600 dark:text-brand-300 border border-slate-200 dark:border-slate-700"
+                                    >
+                                      Update
+                                    </button>
+                                  </div>
+                                  <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                                    <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${(monthsPaid(p) / p.installmentMonths) * 100}%` }} />
+                                  </div>
+                                </div>
+                              )}
+                              {p.remarks && <p className="text-sm text-brand-600 dark:text-brand-300 italic">{p.remarks}</p>}
+                            </div>
+                            <div className="flex flex-col gap-1 shrink-0">
+                              <button onClick={() => openEditPurchase(p)} aria-label={`Edit ${p.itemName}`} className="p-2 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                                <Edit className="w-4 h-4" />
+                              </button>
+                              <button onClick={() => handleDeletePurchaseClick(p.id)} aria-label={`Delete ${p.itemName}`} className="p-2 text-red-600 dark:text-red-400 border border-slate-200 dark:border-slate-700">
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <table className="hidden md:table w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-100 text-slate-400 font-medium">
                           <th className="pb-2">Item Details</th>
@@ -813,11 +956,14 @@ export default function SPayLater({
                             </td>
                             <td className="py-2.5 text-slate-500">
                               {p.purchaseDate}
-                              {p.dueDate && (
-                                <span className="text-[10px] block text-red-500 font-medium flex items-center gap-1 mt-0.5">
-                                  <Calendar className="w-3 h-3" /> Due: {p.dueDate}
-                                </span>
-                              )}
+                              {(() => {
+                                const due = dueStatus(nextDueDate(p), selectedCustomerInfo.remainingBalance > 0);
+                                return due && (
+                                  <span className={`text-[11px] mt-0.5 flex items-center gap-1 ${due.cls}`}>
+                                    <Calendar className="w-3 h-3" /> {due.text}
+                                  </span>
+                                );
+                              })()}
                             </td>
                             <td className="py-2.5 text-right text-slate-500">
                               {formatCurrency(p.originalCost)} {p.quantity > 1 && `x${p.quantity}`}
@@ -830,28 +976,27 @@ export default function SPayLater({
                                   {p.dueDate && <> · last due {addDueMonths(p.dueDate, p.installmentMonths - 1)}</>}
                                 </span>
                               )}
+                              {isInstallment(p) && (
+                                <button
+                                  onClick={() => setInstallmentEdit({ purchase: p, paid: monthsPaid(p), recordPayment: true, method: "GCash" })}
+                                  className="mt-1 text-[11px] font-semibold text-brand-600 dark:text-brand-300 underline"
+                                >
+                                  {monthsPaid(p)} of {p.installmentMonths} paid · Update
+                                </button>
+                              )}
                             </td>
                             <td className="py-2.5 text-right">
                               <div className="inline-flex gap-1.5">
                                 <button
-                                  onClick={() => setPurchaseModal({
-                                    open: true,
-                                    editId: p.id,
-                                    itemName: p.itemName,
-                                    description: p.description,
-                                    quantity: p.quantity,
-                                    originalCost: p.originalCost,
-                                    totalAmount: p.totalAmount,
-                                    dueDate: p.dueDate,
-                                    installmentMonths: p.installmentMonths,
-                                    remarks: p.remarks
-                                  })}
+                                  onClick={() => openEditPurchase(p)}
+                                  aria-label={`Edit ${p.itemName}`}
                                   className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded"
                                 >
                                   <Edit className="w-3.5 h-3.5" />
                                 </button>
                                 <button
                                   onClick={() => handleDeletePurchaseClick(p.id)}
+                                  aria-label={`Delete ${p.itemName}`}
                                   className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -862,6 +1007,7 @@ export default function SPayLater({
                         ))}
                       </tbody>
                     </table>
+                    </>
                   )}
                 </div>
               </div>
@@ -890,7 +1036,27 @@ export default function SPayLater({
                       No payments recorded yet. Click &quot;Record Payment&quot; to log collections.
                     </div>
                   ) : (
-                    <table className="w-full text-left border-collapse text-xs">
+                    <>
+                    <ul className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
+                      {selectedCustomerInfo.payments.map((py) => (
+                        <li key={py.id} className="py-3 flex items-center gap-3">
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-baseline justify-between gap-3">
+                              <span className="font-bold text-base text-emerald-700 dark:text-emerald-400">{formatCurrency(py.amountPaid)}</span>
+                              <span className="text-sm text-slate-600 dark:text-slate-300 shrink-0">{shortDate(py.paymentDate)}</span>
+                            </div>
+                            <p className="text-sm text-slate-500 dark:text-slate-400 truncate">{py.paymentMethod}{py.notes && ` · ${py.notes}`}</p>
+                          </div>
+                          <button onClick={() => openEditPayment(py)} aria-label="Edit payment" className="p-2 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
+                            <Edit className="w-4 h-4" />
+                          </button>
+                          <button onClick={() => handleDeletePaymentClick(py.id)} aria-label="Delete payment" className="p-2 text-red-600 dark:text-red-400 border border-slate-200 dark:border-slate-700">
+                            <Trash2 className="w-4 h-4" />
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                    <table className="hidden md:table w-full text-left border-collapse text-xs">
                       <thead>
                         <tr className="border-b border-slate-100 text-slate-400 font-medium">
                           <th className="pb-2">Payment Date</th>
@@ -916,20 +1082,15 @@ export default function SPayLater({
                             <td className="py-2.5 text-right">
                               <div className="inline-flex gap-1.5">
                                 <button
-                                  onClick={() => setPaymentModal({
-                                    open: true,
-                                    editId: py.id,
-                                    paymentDate: py.paymentDate,
-                                    amountPaid: py.amountPaid,
-                                    paymentMethod: py.paymentMethod,
-                                    notes: py.notes
-                                  })}
+                                  onClick={() => openEditPayment(py)}
+                                  aria-label="Edit payment"
                                   className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded"
                                 >
                                   <Edit className="w-3.5 h-3.5" />
                                 </button>
                                 <button
                                   onClick={() => handleDeletePaymentClick(py.id)}
+                                  aria-label="Delete payment"
                                   className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded"
                                 >
                                   <Trash2 className="w-3.5 h-3.5" />
@@ -940,6 +1101,7 @@ export default function SPayLater({
                         ))}
                       </tbody>
                     </table>
+                    </>
                   )}
                 </div>
               </div>
@@ -1178,6 +1340,79 @@ export default function SPayLater({
           </div>
         </div>
       )}
+
+      {/* Installment progress */}
+      {installmentEdit && (() => {
+        const { purchase, paid } = installmentEdit;
+        const before = monthsPaid(purchase);
+        const monthly = purchase.totalAmount / purchase.installmentMonths;
+        const newlyPaid = paid - before;
+        const setPaid = (n: number) => setInstallmentEdit({ ...installmentEdit, paid: Math.max(0, Math.min(purchase.installmentMonths, n)) });
+        return (
+          <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setInstallmentEdit(null)}>
+            <div className="bg-white dark:bg-slate-850 w-full max-w-sm p-5 space-y-5" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-start justify-between gap-3">
+                <div>
+                  <h4 className="text-lg font-bold text-slate-900 dark:text-slate-50">{purchase.itemName}</h4>
+                  <p className="text-sm text-slate-600 dark:text-slate-300">{formatCurrency(monthly)}/mo × {purchase.installmentMonths} months</p>
+                </div>
+                <button onClick={() => setInstallmentEdit(null)} aria-label="Close" className="p-1 text-slate-500"><X className="w-5 h-5" /></button>
+              </div>
+
+              <div>
+                <span className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2">Months paid</span>
+                <div className="flex items-center gap-3">
+                  <button type="button" onClick={() => setPaid(paid - 1)} aria-label="One less month" className="w-12 h-12 text-2xl font-bold border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100">−</button>
+                  <span className="flex-1 text-center text-2xl font-black text-slate-900 dark:text-slate-50">{paid} <span className="text-base font-semibold text-slate-500">of {purchase.installmentMonths}</span></span>
+                  <button type="button" onClick={() => setPaid(paid + 1)} aria-label="One more month" className="w-12 h-12 text-2xl font-bold border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100">+</button>
+                </div>
+                {purchase.dueDate && paid < purchase.installmentMonths && (
+                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Next due: {shortDate(addDueMonths(purchase.dueDate, paid))}</p>
+                )}
+              </div>
+
+              {newlyPaid > 0 && (
+                <div className="space-y-3 p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
+                  <label className="flex items-start gap-2.5 text-sm text-slate-800 dark:text-slate-100">
+                    <input
+                      type="checkbox"
+                      checked={installmentEdit.recordPayment}
+                      onChange={(e) => setInstallmentEdit({ ...installmentEdit, recordPayment: e.target.checked })}
+                      className="mt-0.5 w-5 h-5 accent-brand-600"
+                    />
+                    <span>Also record a <strong>{formatCurrency(Math.round(monthly * newlyPaid * 100) / 100)}</strong> payment for {newlyPaid} month{newlyPaid > 1 ? "s" : ""}. Untick if you already logged it.</span>
+                  </label>
+                  {installmentEdit.recordPayment && (
+                    <select
+                      value={installmentEdit.method}
+                      onChange={(e) => setInstallmentEdit({ ...installmentEdit, method: e.target.value })}
+                      aria-label="Payment method"
+                      className="w-full p-2.5 border border-slate-200 dark:border-slate-700"
+                    >
+                      {["GCash", "Cash", "Maya", "Bank Transfer", "Other"].map(m => <option key={m} value={m}>{m}</option>)}
+                    </select>
+                  )}
+                </div>
+              )}
+              {newlyPaid < 0 && (
+                <p className="text-sm text-amber-700 dark:text-amber-300">This only changes the count. Delete the matching entry in Payment Logs if a payment was logged by mistake.</p>
+              )}
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <button type="button" onClick={() => setInstallmentEdit(null)} className="py-3 text-sm font-bold border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100">Cancel</button>
+                <button
+                  type="button"
+                  onClick={handleSaveInstallments}
+                  disabled={isLoading || newlyPaid === 0}
+                  className="py-3 text-sm font-bold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50"
+                >
+                  {isLoading ? "Saving..." : "Save"}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 3. Payment Add/Edit Modal */}
       {paymentModal.open && (

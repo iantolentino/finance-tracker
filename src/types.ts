@@ -21,6 +21,8 @@ export interface Purchase {
   totalAmount: number;
   dueDate: string;
   installmentMonths: number;
+  // Months marked paid in the UI (stored via the purchase update route; the balance itself comes from payments).
+  installmentsPaid?: number;
   remarks: string;
   billingCycle: string;
 }

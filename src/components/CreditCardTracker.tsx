@@ -1,6 +1,7 @@
 import React, { useState, useMemo } from "react";
 import { Landmark, Plus, Trash2, Edit2, X, Search, Receipt } from "lucide-react";
 import { CreditCardEntry, SystemSettings } from "../types";
+import { confirmDialog, notify } from "../dialogs";
 
 interface CreditCardTrackerProps {
   entries: CreditCardEntry[];
@@ -87,18 +88,18 @@ export default function CreditCardTracker({ entries, settings, onAddEntry, onEdi
       }
       setModal({ open: false, ...emptyForm });
     } catch (err: any) {
-      alert(err.message || "Failed to save credit card charge.");
+      notify(err.message || "Failed to save credit card charge.", "error");
     } finally {
       setIsSaving(false);
     }
   };
 
   const handleDelete = async (id: string) => {
-    if (!confirm("Delete this credit card charge entry?")) return;
+    if (!await confirmDialog("Delete this credit card charge entry?")) return;
     try {
       await onDeleteEntry(id);
     } catch (err: any) {
-      alert(err.message || "Failed to delete entry.");
+      notify(err.message || "Failed to delete entry.", "error");
     }
   };
 

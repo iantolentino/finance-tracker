@@ -15,6 +15,7 @@ import {
   AlertCircle
 } from "lucide-react";
 import { Archive, SystemSettings } from "../types";
+import { confirmDialog, notify } from "../dialogs";
 
 interface ArchivesProps {
   archives: Archive[];
@@ -101,15 +102,15 @@ export default function Archives({ archives, settings, onRestoreArchive }: Archi
 
   // Restore archive
   const handleRestoreClick = async (id: string, cycle: string) => {
-    if (confirm(`CRITICAL WARNING: Restoring the archive of ${cycle} will REPLACE your current active workspace with this archive data! Your current active workspace will be lost unless you have backed it up. Are you absolutely sure you want to proceed?`)) {
+    if (await confirmDialog(`CRITICAL WARNING: Restoring the archive of ${cycle} will REPLACE your current active workspace with this archive data! Your current active workspace will be lost unless you have backed it up. Are you absolutely sure you want to proceed?`)) {
       setIsLoading(true);
       try {
         await onRestoreArchive(id);
         setSelectedArchiveId(null);
         setSelectedCustomerId(null);
-        alert(`Successfully restored ${cycle} to active workspace!`);
+        notify(`Successfully restored ${cycle} to active workspace!`, "success");
       } catch (err) {
-        alert("Restore failed.");
+        notify("Restore failed.", "error");
       } finally {
         setIsLoading(false);
       }

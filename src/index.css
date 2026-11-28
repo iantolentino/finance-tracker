@@ -209,9 +209,25 @@ button[class*="bg-slate-"]:not([class*="bg-brand-"]):not([class*="bg-red-"]):not
   :where(button) { min-height: 42px; }
   :where(.fixed.bottom-0) { border-top: 1px solid #11102821; }
 }
-@media (prefers-reduced-motion: no-preference) {
-  main > div { animation: registry-enter 520ms cubic-bezier(.2,.8,.2,1) both; }
-  @keyframes registry-enter { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
+/* Page transitions are handled once by Motion in App.tsx (a second CSS
+   entrance animation here doubled up and made tab switches feel slow). */
+@keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
+@keyframes sheet-in { from { opacity: 0; transform: translateY(16px); } to { opacity: 1; transform: none; } }
+.toast-in { animation: toast-in 180ms ease-out both; }
+.sheet-in { animation: sheet-in 200ms ease-out both; }
+
+/* Phones and tablets (the mobile shell is used below 1024px) and any touch screen. */
+@media (max-width: 1023px), (pointer: coarse) {
+  /* iOS zooms the page when a focused field's text is under 16px. */
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { font-size: 16px !important; }
+  /* Nothing below 12px on a phone. */
+  .text-\[8px\], .text-\[9px\], .text-\[10px\] { font-size: 12px !important; line-height: 1.35; }
+  .text-\[11px\], .text-xs { font-size: 13px !important; }
+  /* The desktop .2em label tracking overflows narrow 2-3 column stat boxes at 12px. */
+  .uppercase.tracking-wider, .uppercase.tracking-widest { letter-spacing: .06em !important; }
+  /* Icon-only buttons get a thumb-sized hit area. */
+  /* Size only - never set display here, it would override Tailwind's hidden / lg:hidden. */
+  button:has(> svg:only-child) { min-width: 40px; min-height: 40px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
@@ -227,3 +243,7 @@ html.dark :where(.text-slate-600,.text-slate-500,.text-slate-400) { color: #cbc6
 html.dark :where(.text-brand-600,.text-brand-700) { color: #bdb4d7 !important; }
 html.dark :where(.border,.border-slate-100,.border-slate-200,.border-slate-800) { border-color: #dcd9e833 !important; }
 @media print { html.dark body, html.dark .bg-white { color: #111028 !important; background: white !important; } }
+/* Pale brand tints were never darkened, leaving light text on a light tint in dark mode. */
+html.dark :where(.bg-brand-50, .bg-brand-50\/50, .bg-brand-100) { background-color: #30166c66 !important; }
+/* Light hover tints (hover:bg-slate-50/100) flashed a pale row behind light text in dark mode. */
+html.dark :where([class*="hover:bg-slate-50"], [class*="hover:bg-slate-100"]):hover { background-color: #dcd9e814 !important; }

@@ -1,6 +1,6 @@
 # Personal Finance Management System (PFMS) with SPayLater & Lending Tracker
 
-A full-stack personal finance application for tracking **SPayLater** customer balances, peer/cash lending, a monthly budget tracker, financial reports, and backups — deployed on Vercel with Postgres-backed storage.
+A full-stack personal finance application for tracking **SPayLater** customer balances, peer/cash lending, a monthly budget tracker, financial reports, and backups — deployed on Vercel with Postgres-backed storage. 
 
 ## 🌟 Key Modules & Features
 

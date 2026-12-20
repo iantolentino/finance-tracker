@@ -777,7 +777,7 @@ export default function App() {
             className="max-w-6xl mx-auto h-full"
           >
             {currentTab !== "settings" && (
-              <div className="app-dock flex justify-end -mb-1">
+              <div className="app-dock flex justify-end mb-3">
                 <button type="button" onClick={() => setCurrentTab("settings")} className="ios-icon-btn" aria-label="Settings" title="Settings">
                   <SettingsIcon className="w-[18px] h-[18px]" />
                 </button>

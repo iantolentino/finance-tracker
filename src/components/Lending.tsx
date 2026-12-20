@@ -717,7 +717,7 @@ export default function Lending({
                   <>
                     <div>
                       <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Principal Amount (PHP) *</label>
-                      <input type="number" min={1} required inputMode="decimal" placeholder="0.00" value={loanModal.principalAmount || ""} onChange={(e) => setLoanModal({ ...loanModal, principalAmount: Number(e.target.value) })} className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50 dark:bg-slate-800/50" />
+                      <input type="number" min={1} step="any" required inputMode="decimal" placeholder="0.00" value={loanModal.principalAmount || ""} onChange={(e) => setLoanModal({ ...loanModal, principalAmount: Number(e.target.value) })} className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50 dark:bg-slate-800/50" />
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Months</label>
@@ -730,7 +730,7 @@ export default function Lending({
                     <div className="grid grid-cols-2 gap-3">
                       <div>
                         <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Interest % / month</label>
-                        <input type="number" min={0} step="0.01" required inputMode="decimal" value={loanModal.monthlyRate ?? ""} onChange={(e) => setLoanModal({ ...loanModal, monthlyRate: e.target.value === "" ? undefined : Number(e.target.value) })} className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50 dark:bg-slate-800/50" />
+                        <input type="number" min={0} step="any" required inputMode="decimal" value={loanModal.monthlyRate ?? ""} onChange={(e) => setLoanModal({ ...loanModal, monthlyRate: e.target.value === "" ? undefined : Number(e.target.value) })} className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50 dark:bg-slate-800/50" />
                       </div>
                       <div>
                         <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Loan Date</label>
@@ -796,6 +796,8 @@ export default function Lending({
                   <input
                     type="number"
                     min={0}
+                    step="any"
+                    inputMode="decimal"
                     required
                     value={loanModal.interestValue}
                     onChange={(e) => setLoanModal({ ...loanModal, interestValue: Number(e.target.value) })}

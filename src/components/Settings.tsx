@@ -61,6 +61,29 @@ export default function Settings({
   archivesView,
   reportsView
 }: SettingsProps) {
+  // Hard refresh: drop the service worker and every cached file, then reload
+  // from the server with a cache-busting URL so the newest deployed version loads.
+  // Sign-in (localStorage) is left alone.
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const handleHardRefresh = async () => {
+    setIsRefreshing(true);
+    try {
+      if ("serviceWorker" in navigator) {
+        const regs = await navigator.serviceWorker.getRegistrations();
+        await Promise.all(regs.map(r => r.unregister()));
+      }
+      if ("caches" in window) {
+        const keys = await caches.keys();
+        await Promise.all(keys.map(k => caches.delete(k)));
+      }
+    } catch {
+      // Still reload below even if clearing partly failed.
+    }
+    const url = new URL(window.location.href);
+    url.searchParams.set("v", Date.now().toString());
+    window.location.replace(url.toString());
+  };
+
   const [section, setSection] = useState<null | "profile" | "security" | "data" | "activity" | "archives" | "reports">(null);
 
   // Profile name edit state
@@ -346,6 +369,16 @@ export default function Settings({
                 <ChevronRight className="w-4 h-4 text-slate-400" />
               </button>
             ))}
+          </div>
+
+          <div className="ios-group bg-white dark:bg-slate-900 rounded-2xl overflow-hidden">
+            <button type="button" onClick={handleHardRefresh} disabled={isRefreshing} className="ios-row w-full flex items-center gap-3 px-4 min-h-[52px] text-left">
+              <span className="ios-icon bg-[#34c759]"><RefreshCw className={`w-4 h-4 text-white ${isRefreshing ? "animate-spin" : ""}`} /></span>
+              <span className="flex-1">
+                <span className="block text-[15px] font-medium text-slate-900 dark:text-white">{isRefreshing ? "Updating…" : "Update to latest version"}</span>
+                <span className="block text-[12px] text-slate-500 dark:text-slate-400">Clears the app cache and reloads. You stay signed in.</span>
+              </span>
+            </button>
           </div>
 
           <div className="ios-group bg-white dark:bg-slate-900 rounded-2xl overflow-hidden">

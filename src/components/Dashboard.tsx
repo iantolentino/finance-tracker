@@ -1,4 +1,4 @@
-import React, { useMemo } from "react";
+import React, { useState, useMemo } from "react";
 import {
   BarChart,
   Bar,
@@ -23,7 +23,8 @@ import {
   ArrowRight,
   Activity,
   CheckCircle,
-  Calendar
+  Calendar,
+  ChevronRight
 } from "lucide-react";
 import { Customer, Purchase, Payment, Loan, ActivityLog, SystemSettings } from "../types";
 
@@ -51,6 +52,8 @@ export default function Dashboard({
   onQuickLog
 }: DashboardProps) {
   
+  const [showMore, setShowMore] = useState(false);
+
   // Format currency helper
   const formatCurrency = (amount: number) => {
     return new Intl.NumberFormat("en-PH", {
@@ -298,177 +301,93 @@ export default function Dashboard({
     return Object.values(trendMap);
   }, [payments, loans]);
 
-  return (
-    <div className="space-y-6">
-      {/* Cycle context bar - the app title already lives in the sidebar/header, no need to repeat it here */}
-      {/* Needs Attention - what to actually act on right now */}
-      {needsAttention.length > 0 && (
-        <div className="bg-white dark:bg-slate-900 rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs overflow-hidden">
-          <div className="flex items-center gap-2 px-5 py-3 border-b border-slate-100 dark:border-slate-800 bg-red-50/40 dark:bg-red-950/20">
-            <AlertTriangle className="w-4 h-4 text-red-500" />
-            <h2 className="text-sm font-bold text-slate-900 dark:text-white">Needs Attention</h2>
-            <span className="text-[10px] font-semibold text-red-600 bg-red-100 dark:bg-red-900/30 px-1.5 py-0.5 rounded-full ml-auto">
-              {needsAttention.length}
-            </span>
-          </div>
-          <div className="divide-y divide-slate-100 dark:divide-slate-800">
-            {needsAttention.slice(0, 6).map(item => (
-              <div key={item.key} className="flex items-center justify-between gap-3 px-5 py-2.5">
-                <div className="min-w-0">
-                  <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{item.title}</span>
-                  <span className={`block text-[10px] font-medium ${item.urgencyRank === 0 ? "text-red-500" : "text-amber-600"}`}>
-                    {item.detail} · {formatCurrency(item.amount)}
-                  </span>
-                </div>
+  const activeCustomerCount = customers.filter(c => c.billingCycle === activeCycle).length;
+  const activeLoanCount = loans.filter(l => l.status !== "Completed").length;
+  const outstandingSplit = totalOutstanding > 0 ? Math.round((spayLaterMetrics.outstanding / totalOutstanding) * 100) : 0;
+  const ringDeg = Math.min(100, completionRate) * 3.6;
 
-              </div>
+  return (
+    <div className="space-y-5">
+      <div>
+        <h1 className="text-[32px] font-bold tracking-tight text-slate-900 dark:text-white leading-tight">Overview</h1>
+        <p className="text-[15px] text-slate-500 dark:text-slate-400">{activeCycle}</p>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-[1.3fr_1fr] gap-5 items-start">
+        {/* Bento tiles */}
+        <div className="grid grid-cols-2 gap-2.5">
+          <button type="button" onClick={() => onNavigate("spaylater")} className="bento-tile col-span-2 text-left">
+            <span className="bento-label">Outstanding</span>
+            <span className="bento-big">{formatCurrency(totalOutstanding)}</span>
+            <span className="block h-1.5 rounded-full overflow-hidden mt-2" style={{ background: "var(--ios-fill)" }}>
+              <span className="block h-full rounded-full" style={{ width: `${outstandingSplit}%`, background: "var(--ios-tint)" }} />
+            </span>
+            <span className="bento-note mt-1.5">SPayLater {formatCurrency(spayLaterMetrics.outstanding)} · Loans {formatCurrency(lendingMetrics.outstanding)}</span>
+          </button>
+          <div className="bento-tile">
+            <span className="bento-label"><span className="ios-green">●</span> Collected</span>
+            <span className="bento-ring" style={{ background: `conic-gradient(var(--ios-green) ${ringDeg}deg, var(--ios-fill) 0)` }}>
+              <span>{completionRate}%</span>
+            </span>
+            <span className="text-[15px] font-bold text-slate-900 dark:text-white tabular-nums">{formatCurrency(totalPaidCombined)}</span>
+          </div>
+          <div className="bento-tile">
+            <span className="bento-label"><span className="ios-red">●</span> Overdue</span>
+            <span className="bento-big ios-red">{formatCurrency(overdueMetrics.total)}</span>
+            <span className="bento-note">{needsAttention.filter(i => i.urgencyRank === 0).length} need collection</span>
+          </div>
+          <button type="button" onClick={() => onNavigate("spaylater")} className="bento-tile text-left">
+            <span className="bento-label"><span style={{ color: "var(--ios-tint)" }}>●</span> SPayLater</span>
+            <span className="bento-big">{activeCustomerCount}</span>
+            <span className="bento-note">customers · {formatCurrency(spayLaterMetrics.paid)} paid</span>
+          </button>
+          <button type="button" onClick={() => onNavigate("lending")} className="bento-tile text-left">
+            <span className="bento-label"><span style={{ color: "var(--ios-orange)" }}>●</span> Loans</span>
+            <span className="bento-big">{activeLoanCount}</span>
+            <span className="bento-note">active · {formatCurrency(lendingMetrics.paid)} paid</span>
+          </button>
+        </div>
+
+        {/* Grouped lists */}
+        <div>
+          <p className="ios-group-title">Needs attention</p>
+          <div className="ios-group">
+            {needsAttention.length === 0 ? (
+              <div className="ios-group-cell text-slate-500 dark:text-slate-400">All caught up</div>
+            ) : needsAttention.slice(0, 5).map(item => (
+              <button key={item.key} type="button" onClick={() => onNavigate(item.kind === "loan" ? "lending" : "spaylater")} className="ios-group-cell w-full text-left">
+                <span className="flex-1 min-w-0">
+                  <span className="block truncate text-slate-900 dark:text-white">{item.title}</span>
+                  <span className={`block text-[12px] ${item.urgencyRank === 0 ? "ios-red" : "text-slate-500 dark:text-slate-400"}`}>{item.detail}</span>
+                </span>
+                <span className={`font-semibold tabular-nums ${item.urgencyRank === 0 ? "ios-red" : "text-slate-900 dark:text-white"}`}>{formatCurrency(item.amount)}</span>
+                <ChevronRight className="w-4 h-4 text-slate-300 dark:text-slate-600" />
+              </button>
             ))}
           </div>
-        </div>
-      )}
-
-      {/* Grid of Stats Cards - 2-up even on the smallest phones, so at most
-          2 rows are visible before scrolling instead of 4 full-width cards. */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4">
-        {/* Card 1: Total Receivables */}
-        <div className="bg-white dark:bg-slate-900 rounded-xl p-3 sm:p-5 border border-slate-200/80 dark:border-slate-800/80 shadow-xs relative overflow-hidden group hover:border-brand-200 transition">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-xs font-medium text-slate-400 dark:text-slate-500 uppercase tracking-wider">Total Customers</span>
-            <div className="p-1.5 sm:p-2 bg-brand-50 dark:bg-brand-900/30 text-brand-600 rounded-lg">
-              <Users className="w-4 h-4 sm:w-5 sm:h-5" />
-            </div>
-          </div>
-          <div className="mt-2 sm:mt-4">
-            <h3 className="text-lg sm:text-2xl font-bold text-slate-950 dark:text-white">
-              {spayLaterMetrics.totalCustomers + lendingMetrics.activeLoansCount}
-            </h3>
-            <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 mt-1">
-              {spayLaterMetrics.totalCustomers} SPayLater • {lendingMetrics.activeLoansCount} Lending
-            </p>
-          </div>
-        </div>
-
-        {/* Card 2: Total Outstanding Balance */}
-        <div className="bg-white dark:bg-slate-900 rounded-xl p-3 sm:p-5 border border-slate-200/80 dark:border-slate-800/80 shadow-xs relative overflow-hidden group hover:border-orange-200 transition">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-xs font-medium text-slate-400 dark:text-slate-500 uppercase tracking-wider">Total Outstanding</span>
-            <div className="p-1.5 sm:p-2 bg-orange-50 dark:bg-orange-950/30 text-orange-500 rounded-lg">
-              <TrendingUp className="w-4 h-4 sm:w-5 sm:h-5" />
-            </div>
-          </div>
-          <div className="mt-2 sm:mt-4">
-            <h3 className="text-lg sm:text-2xl font-bold text-slate-950 dark:text-white break-words">
-              {formatCurrency(totalOutstanding)}
-            </h3>
-            <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 mt-1 break-words">
-              {formatCurrency(spayLaterMetrics.outstanding)} SPayLater • {formatCurrency(lendingMetrics.outstanding)} Lending
-            </p>
-          </div>
-        </div>
-
-        {/* Card 3: Total Collections Paid */}
-        <div className="bg-white dark:bg-slate-900 rounded-xl p-3 sm:p-5 border border-slate-200/80 dark:border-slate-800/80 shadow-xs relative overflow-hidden group hover:border-emerald-200 transition">
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-xs font-medium text-slate-400 dark:text-slate-500 uppercase tracking-wider">Collected</span>
-            <div className="p-1.5 sm:p-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 rounded-lg">
-              <CheckCircle className="w-4 h-4 sm:w-5 sm:h-5" />
-            </div>
-          </div>
-          <div className="mt-2 sm:mt-4">
-            <h3 className="text-lg sm:text-2xl font-bold text-slate-950 dark:text-white break-words">
-              {formatCurrency(totalPaidCombined)}
-            </h3>
-            <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Completion: <strong>{completionRate}%</strong>
-            </p>
-          </div>
-        </div>
-
-        {/* Card 4: Overdue Receivables */}
-        <div className={`rounded-xl p-3 sm:p-5 border shadow-xs relative overflow-hidden group transition ${overdueMetrics.total > 0 ? "bg-red-50/50 dark:bg-red-950/20 border-red-100 dark:border-red-900/40" : "bg-white dark:bg-slate-900 border-slate-200/80 dark:border-slate-800/80"}`}>
-          <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-xs font-medium text-slate-400 dark:text-slate-500 uppercase tracking-wider">Overdue</span>
-            <div className={`p-1.5 sm:p-2 rounded-lg ${overdueMetrics.total > 0 ? "bg-red-100 dark:bg-red-900/30 text-red-600" : "bg-slate-50 dark:bg-slate-800/50 text-slate-400 dark:text-slate-500"}`}>
-              <AlertTriangle className="w-4 h-4 sm:w-5 sm:h-5" />
-            </div>
-          </div>
-          <div className="mt-2 sm:mt-4">
-            <h3 className={`text-lg sm:text-2xl font-bold break-words ${overdueMetrics.total > 0 ? "text-red-700 dark:text-red-400" : "text-slate-950 dark:text-white"}`}>
-              {formatCurrency(overdueMetrics.total)}
-            </h3>
-            <p className="text-[10px] sm:text-xs text-slate-500 dark:text-slate-400 mt-1">
-              Needs collection.
-            </p>
+          <p className="ios-group-title mt-5">More</p>
+          <div className="ios-group">
+            <button type="button" onClick={() => setShowMore(v => !v)} className="ios-group-cell w-full text-left">
+              <span className="ios-icon" style={{ background: "#0a84ff" }}><TrendingUp className="w-4 h-4 text-white" /></span>
+              <span className="flex-1 text-slate-900 dark:text-white">Charts & activity</span>
+              <ChevronRight className={`w-4 h-4 text-slate-400 transition-transform ${showMore ? "rotate-90" : ""}`} />
+            </button>
           </div>
         </div>
       </div>
 
-      {/* Sub-grid: Lending vs SPayLater Split cards - kept compact since the
-          same totals also appear in the stat cards above and the pie chart
-          below; this is just the per-module breakdown. */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-        {/* SPayLater Panel Summary */}
-        <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
-          <div className="flex items-center justify-between pb-2 mb-2">
-            <div className="flex items-center gap-1.5">
-              <div className="w-2 h-2 bg-orange-500 rounded-full" />
-              <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">SPayLater Tracker</h3>
-            </div>
-
-          </div>
-          <div className="grid grid-cols-3 gap-1.5 text-center">
-            <div className="p-1.5 bg-slate-50 dark:bg-slate-800/50 rounded-lg">
-              <span className="block text-[8px] uppercase font-semibold text-slate-400 dark:text-slate-500">Receivables</span>
-              <span className="block text-[10px] font-bold text-slate-800 dark:text-slate-200 mt-0.5 break-words">{formatCurrency(spayLaterMetrics.receivables)}</span>
-            </div>
-            <div className="p-1.5 bg-slate-50 dark:bg-slate-800/50 rounded-lg">
-              <span className="block text-[8px] uppercase font-semibold text-slate-400 dark:text-slate-500">Paid</span>
-              <span className="block text-[10px] font-bold text-emerald-600 mt-0.5 break-words">{formatCurrency(spayLaterMetrics.paid)}</span>
-            </div>
-            <div className="p-1.5 bg-orange-50/50 dark:bg-orange-950/20 rounded-lg">
-              <span className="block text-[8px] uppercase font-semibold text-orange-700">Remaining</span>
-              <span className="block text-[10px] font-bold text-orange-600 mt-0.5 break-words">{formatCurrency(spayLaterMetrics.outstanding)}</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Lending Panel Summary */}
-        <div className="bg-white dark:bg-slate-900 p-3 rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
-          <div className="flex items-center justify-between pb-2 mb-2">
-            <div className="flex items-center gap-1.5">
-              <div className="w-2 h-2 bg-brand-500 rounded-full" />
-              <h3 className="text-xs font-semibold text-slate-800 dark:text-slate-200">Lending Management</h3>
-            </div>
-
-          </div>
-          <div className="grid grid-cols-3 gap-1.5 text-center">
-            <div className="p-1.5 bg-slate-50 dark:bg-slate-800/50 rounded-lg">
-              <span className="block text-[8px] uppercase font-semibold text-slate-400 dark:text-slate-500">Total Due</span>
-              <span className="block text-[10px] font-bold text-slate-800 dark:text-slate-200 mt-0.5 break-words">{formatCurrency(lendingMetrics.totalDue)}</span>
-            </div>
-            <div className="p-1.5 bg-slate-50 dark:bg-slate-800/50 rounded-lg">
-              <span className="block text-[8px] uppercase font-semibold text-slate-400 dark:text-slate-500">Interest</span>
-              <span className="block text-[10px] font-bold text-brand-600 mt-0.5 break-words">{formatCurrency(lendingMetrics.interestEarned)}</span>
-            </div>
-            <div className="p-1.5 bg-brand-50/50 dark:bg-brand-950/20 rounded-lg">
-              <span className="block text-[8px] uppercase font-semibold text-brand-700">Outstanding</span>
-              <span className="block text-[10px] font-bold text-brand-600 mt-0.5 break-words">{formatCurrency(lendingMetrics.outstanding)}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      {/* Charts Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      {showMore && (<>
+      {/* Charts + activity: one grid that fills the rest of the screen on tablet/desktop */}
+      <div className="grid grid-cols-1 gap-4 md:gap-3 md:grid-cols-2 lg:grid-cols-4 md:auto-rows-[320px]">
         {/* Chart 1: Customer Outstanding Balance Bar Chart */}
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs lg:col-span-2">
+        <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs md:col-start-1 md:row-start-1 lg:col-span-2 md:flex md:flex-col md:min-h-0 md:p-4">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h4 className="font-semibold text-slate-800 dark:text-slate-200">Top Outstanding Balances</h4>
               <p className="text-xs text-slate-400 dark:text-slate-500 mt-0.5">Top 6 customers with highest pending payments</p>
             </div>
           </div>
-          <div className="h-52 sm:h-64">
+          <div className="h-52 sm:h-64 md:h-auto md:flex-1 md:min-h-0">
             {customerOutstandingData.length === 0 ? (
               <div className="h-full flex items-center justify-center text-slate-300 dark:text-slate-600 text-sm">
                 No active outstanding customer records found.
@@ -503,10 +422,10 @@ export default function Dashboard({
         </div>
 
         {/* Chart 2: Lending vs SPayLater Receivables Allocation Pie Chart */}
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs">
+        <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs md:col-start-1 md:row-start-2 lg:col-start-3 lg:row-start-1 lg:row-span-2 md:flex md:flex-col md:min-h-0 md:p-4">
           <h4 className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Receivables Split</h4>
           <p className="text-xs text-slate-400 dark:text-slate-500 mb-4">Total active outstanding comparison</p>
-          <div className="h-40 sm:h-48 relative">
+          <div className="h-40 sm:h-48 relative md:h-auto md:flex-1 md:min-h-0 md:min-h-[140px]">
             {totalOutstanding === 0 ? (
               <div className="h-full flex items-center justify-center text-slate-300 dark:text-slate-600 text-sm">
                 No outstanding balance.
@@ -552,15 +471,11 @@ export default function Dashboard({
             ))}
           </div>
         </div>
-      </div>
-
-      {/* Grid: Collection trends & Activity Feed */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Trend line */}
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs lg:col-span-2">
+        <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs md:col-start-2 md:row-start-1 lg:col-start-1 lg:row-start-2 lg:col-span-2 md:flex md:flex-col md:min-h-0 md:p-4">
           <h4 className="font-semibold text-slate-800 dark:text-slate-200 mb-1">Collection Summary Trend</h4>
           <p className="text-xs text-slate-400 dark:text-slate-500 mb-4">Recent tracking of payment receipts</p>
-          <div className="h-52 sm:h-60">
+          <div className="h-52 sm:h-60 md:h-auto md:flex-1 md:min-h-0">
             <ResponsiveContainer width="100%" height="100%">
               <LineChart data={collectionTrendData} margin={{ top: 10, right: 10, left: -10, bottom: 5 }}>
                 <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="rgba(255, 255, 255, 0.06)" />
@@ -576,12 +491,37 @@ export default function Dashboard({
         </div>
 
         {/* Activity feed */}
-        <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs flex flex-col">
+        <div className="bg-white dark:bg-slate-900 p-5 rounded-xl border border-slate-200/80 dark:border-slate-800/80 shadow-xs flex flex-col md:col-start-2 md:row-start-2 lg:col-start-4 lg:row-start-1 lg:row-span-2 md:min-h-0 md:p-4">
+      {needsAttention.length > 0 && (
+            <div className="hidden md:block shrink-0 -mx-4 -mt-4 mb-3 overflow-hidden">
+              <div className="flex items-center gap-2 px-5 py-3 border-b border-slate-100 dark:border-slate-800 bg-red-50/40 dark:bg-red-950/20">
+                <AlertTriangle className="w-4 h-4 text-red-500" />
+                <h2 className="text-sm font-bold text-slate-900 dark:text-white">Needs Attention</h2>
+                <span className="text-[10px] font-semibold text-red-600 bg-red-100 dark:bg-red-900/30 px-1.5 py-0.5 rounded-full ml-auto">
+                  {needsAttention.length}
+                </span>
+              </div>
+              <div className="divide-y divide-slate-100 dark:divide-slate-800">
+                {needsAttention.slice(0, 3).map(item => (
+                  <div key={item.key} className="flex items-center justify-between gap-3 px-5 py-2.5">
+                    <div className="min-w-0">
+                      <span className="block text-xs font-semibold text-slate-800 dark:text-slate-200 truncate">{item.title}</span>
+                      <span className={`block text-[10px] font-medium ${item.urgencyRank === 0 ? "text-red-500" : "text-amber-600"}`}>
+                        {item.detail} · {formatCurrency(item.amount)}
+                      </span>
+                    </div>
+
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
           <div className="flex items-center gap-2 mb-4">
             <Activity className="w-4 h-4 text-brand-500" />
             <h4 className="font-semibold text-slate-800 dark:text-slate-200">Recent Activity Log</h4>
           </div>
-          <div className="space-y-4 overflow-y-auto max-h-[240px] pr-1 flex-1">
+          <div className="space-y-4 overflow-y-auto max-h-[240px] md:max-h-none md:min-h-0 pr-1 flex-1">
             {logs.length === 0 ? (
               <div className="text-center text-slate-300 dark:text-slate-600 text-xs py-8">
                 No recent activity records.
@@ -605,6 +545,7 @@ export default function Dashboard({
           </div>
         </div>
       </div>
+      </>)}
     </div>
   );
 }

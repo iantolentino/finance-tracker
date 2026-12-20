@@ -1,3 +1,4 @@
+import FloatingDock from "./components/FloatingDock";
 import React, { useState, useEffect, Suspense } from "react";
 import { motion, AnimatePresence, useAnimate } from "motion/react";
 import {
@@ -145,7 +146,7 @@ export default function App() {
   // Archive history can grow large. Do not download it for every login;
   // fetch it only when the user actually visits the Archives screen.
   useEffect(() => {
-    if (!isAuthenticated || currentTab !== "archives") return;
+    if (!isAuthenticated || currentTab !== "settings") return;
     let cancelled = false;
     void api.getArchives()
       .then(items => { if (!cancelled) setArchives(items); })
@@ -587,94 +588,91 @@ export default function App() {
 
   // Master login flow
   if (!isAuthenticated) {
-    const inputCls = "w-full pl-10 pr-4 py-3 text-base rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-50 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500";
+    const inputCls = "lg-input w-full pl-11 pr-4 h-[52px] text-base text-white placeholder:text-white/40 bg-transparent";
     return (
-      <div className="flex min-h-dvh w-full items-center justify-center bg-slate-50 dark:bg-slate-950 px-4 py-8">
+      <div className="lg-login flex min-h-dvh w-full items-center justify-center px-5 py-10">
         <motion.div
           initial={{ opacity: 0, y: 15 }}
           animate={{ opacity: 1, y: 0 }}
-          className="w-full max-w-sm bg-white dark:bg-slate-850 rounded-2xl border border-slate-200 dark:border-slate-700 overflow-hidden"
+          className="w-full max-w-sm"
         >
-          <div className="h-1.5 bg-brand-600" />
-          <div className="p-6 sm:p-8 space-y-6">
-            <div className="text-center space-y-2">
-              <div className="inline-flex p-3 bg-brand-50 dark:bg-brand-900 text-brand-600 dark:text-brand-200 rounded-2xl">
-                <Building className="w-7 h-7" />
+          <div className="mb-10 space-y-1.5">
+            <div className="lg-glass inline-flex items-center justify-center w-16 h-16 rounded-2xl mb-5">
+              <Building className="relative z-10 w-7 h-7 text-white" />
+            </div>
+            <h2 className="text-[34px] leading-tight font-bold tracking-tight text-white">
+              {hadRememberedUser ? "Welcome back" : "PFMS Workspace"}
+            </h2>
+            <p className="text-[17px] text-white/60">Sign in to your finance tracker</p>
+          </div>
+
+          <form ref={loginFormRef} onSubmit={handleLoginSubmit} className="lg-glass rounded-3xl p-[18px] space-y-4">
+            <div className="relative z-10">
+              <label htmlFor="login-username" className="block text-[13px] font-semibold text-white/70 mx-1 mb-1.5">
+                Username
+              </label>
+              <div className="lg-field relative">
+                <User className="absolute left-3.5 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-white/55 pointer-events-none" />
+                <input
+                  id="login-username"
+                  type="text"
+                  required
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  value={loginUsername}
+                  onChange={(e) => { setLoginUsername(e.target.value); setLoginError(""); }}
+                  placeholder="Your username"
+                  className={inputCls}
+                />
               </div>
-              <h2 className="text-2xl font-bold tracking-tight text-slate-950 dark:text-slate-50">
-                {hadRememberedUser ? "Welcome back" : "PFMS Workspace"}
-              </h2>
-              <p className="text-sm text-slate-600 dark:text-slate-300">Sign in to your finance tracker</p>
             </div>
 
-            <form ref={loginFormRef} onSubmit={handleLoginSubmit} className="space-y-4">
-              <div>
-                <label htmlFor="login-username" className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-1.5">
-                  Username
-                </label>
-                <div className="relative">
-                  <User className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 dark:text-slate-400 pointer-events-none" />
-                  <input
-                    id="login-username"
-                    type="text"
-                    required
-                    autoComplete="username"
-                    autoCapitalize="none"
-                    value={loginUsername}
-                    onChange={(e) => { setLoginUsername(e.target.value); setLoginError(""); }}
-                    placeholder="Your username"
-                    className={inputCls}
-                  />
-                </div>
+            <div className="relative z-10">
+              <label htmlFor="login-password" className="block text-[13px] font-semibold text-white/70 mx-1 mb-1.5">
+                Password
+              </label>
+              <div className="lg-field relative">
+                <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-[18px] h-[18px] text-white/55 pointer-events-none" />
+                <input
+                  id="login-password"
+                  type={showLoginPass ? "text" : "password"}
+                  required
+                  autoComplete="current-password"
+                  value={loginPassword}
+                  onChange={(e) => { setLoginPassword(e.target.value); setLoginError(""); }}
+                  onKeyUp={(e) => setCapsLockOn(e.getModifierState("CapsLock"))}
+                  autoFocus={!!loginUsername}
+                  placeholder="Your password"
+                  aria-invalid={!!loginError}
+                  className={`${inputCls} pr-12`}
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowLoginPass(!showLoginPass)}
+                  aria-label={showLoginPass ? "Hide password" : "Show password"}
+                  className="lg-eye absolute right-1 top-1/2 -translate-y-1/2 p-3 text-white/55 hover:text-white"
+                >
+                  {showLoginPass ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+                </button>
               </div>
+              {capsLockOn && <p className="mt-1.5 mx-1 text-sm text-amber-300">Caps Lock is on</p>}
+            </div>
 
-              <div>
-                <label htmlFor="login-password" className="block text-sm font-semibold text-slate-800 dark:text-slate-100 mb-1.5">
-                  Password
-                </label>
-                <div className="relative">
-                  <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 dark:text-slate-400 pointer-events-none" />
-                  <input
-                    id="login-password"
-                    type={showLoginPass ? "text" : "password"}
-                    required
-                    autoComplete="current-password"
-                    value={loginPassword}
-                    onChange={(e) => { setLoginPassword(e.target.value); setLoginError(""); }}
-                    onKeyUp={(e) => setCapsLockOn(e.getModifierState("CapsLock"))}
-                    autoFocus={!!loginUsername}
-                    placeholder="Your password"
-                    aria-invalid={!!loginError}
-                    className={`${inputCls} pr-12`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowLoginPass(!showLoginPass)}
-                    aria-label={showLoginPass ? "Hide password" : "Show password"}
-                    className="absolute right-1 top-1/2 -translate-y-1/2 p-2.5 text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-100"
-                  >
-                    {showLoginPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                  </button>
-                </div>
-                {capsLockOn && <p className="mt-1.5 text-sm text-amber-700 dark:text-amber-300">Caps Lock is on</p>}
+            {loginError && (
+              <div role="alert" className="relative z-10 text-sm font-medium text-red-200 bg-red-500/15 px-3.5 py-3 rounded-2xl border border-red-400/30 flex items-center gap-2">
+                <ShieldAlert className="w-4 h-4 shrink-0" />
+                {loginError}
               </div>
+            )}
 
-              {loginError && (
-                <div role="alert" className="text-sm font-medium text-red-700 dark:text-red-200 bg-red-50 dark:bg-red-950/60 px-3 py-2.5 rounded-xl border border-red-200 dark:border-red-800 flex items-center gap-2">
-                  <ShieldAlert className="w-4 h-4 shrink-0" />
-                  {loginError}
-                </div>
-              )}
-
-              <button
-                type="submit"
-                disabled={loggingIn}
-                className="w-full py-3 text-base font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition disabled:opacity-70"
-              >
-                {loggingIn ? "Signing in..." : "Sign in"}
-              </button>
-            </form>
-          </div>
+            <button
+              type="submit"
+              disabled={loggingIn}
+              className="lg-submit relative z-10 w-full h-[54px] mt-2 text-[17px] font-semibold rounded-full active:scale-[.98] disabled:opacity-70"
+            >
+              {loggingIn ? "Signing in..." : "Sign in"}
+            </button>
+          </form>
         </motion.div>
       </div>
     );
@@ -687,65 +685,15 @@ export default function App() {
     { id: "lending", label: "Lending Portfolio", icon: Calculator },
     { id: "creditcard", label: "Credit Card Tracker", icon: Landmark },
     { id: "budget", label: "Monthly Budget", icon: Wallet },
-    { id: "archives", label: "Monthly Archives", icon: Archive },
-    { id: "reports", label: "Financial Reports", icon: FileText },
     { id: "settings", label: "System Settings", icon: SettingsIcon }
   ];
 
   return (
     <div className="min-h-screen bg-slate-50 dark:bg-slate-950 flex flex-col lg:flex-row relative">
-      {/* Mobile Top Header (collapsible drawer toggle) */}
-      <div className="lg:hidden flex items-center justify-between bg-white dark:bg-slate-900 text-slate-900 dark:text-white border-b border-slate-200 dark:border-slate-800 p-4 shrink-0 print:hidden">
-        <span className="min-w-0 truncate text-base font-bold">{settings.personalBusinessName}</span>
-        <div className="flex items-center gap-2">
-          <button
-            onClick={() => setSearchOpen(true)}
-            className="p-3 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-            title="Search"
-          >
-            <Search className="w-5 h-5" />
-          </button>
-          <button
-            onClick={handleToggleTheme}
-            className="p-3 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
-            title={settings.theme === "dark" ? "Switch to Light Mode" : "Switch to Dark Mode"}
-          >
-            {settings.theme === "dark" ? <Sun className="w-5 h-5 text-amber-500" /> : <Moon className="w-5 h-5 text-brand-500" />}
-          </button>
-          <button
-            onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-            className="p-2.5 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-300 rounded-lg transition"
-          >
-            {mobileMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-          </button>
-        </div>
-      </div>
-
       {/* Desktop Persistent Sidebar */}
-      <aside className="hidden lg:flex flex-col w-[260px] bg-white dark:bg-slate-900 text-slate-900 dark:text-white shrink-0 border-r border-slate-200 dark:border-slate-800 sticky top-0 h-dvh print:hidden">
-        {/* Brand details */}
-        <div className="p-6 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
-          <div className="p-2 bg-brand-600 rounded-xl text-white shrink-0">
-            <Building className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <span className="text-xs font-black truncate block">{displayName || "Workspace"}</span>
-          </div>
-        </div>
-
-        {/* Search */}
-        <div className="p-4 pb-0">
-          <button
-            onClick={() => setSearchOpen(true)}
-            className="w-full flex items-center gap-2.5 px-3.5 py-2 rounded-lg text-xs font-medium text-slate-400 dark:text-slate-500 border border-slate-200 dark:border-slate-800 hover:border-slate-300 dark:hover:border-slate-700 hover:text-slate-600 dark:hover:text-slate-300 transition"
-          >
-            <Search className="w-3.5 h-3.5" />
-            Search customer or borrower...
-          </button>
-        </div>
-
+      <aside className="app-sidebar flex-col w-[260px] text-slate-900 dark:text-white shrink-0 border-r border-slate-200 dark:border-slate-800 sticky top-0 h-dvh print:hidden">
         {/* Navigation links */}
-        <nav className="flex-1 p-4 space-y-1.5 overflow-y-auto">
+        <nav className="flex-1 p-3 pt-6 space-y-1 overflow-y-auto">
           {navItems.map((item) => {
             const Icon = item.icon;
             return (
@@ -754,10 +702,10 @@ export default function App() {
                 onClick={() => {
                   setCurrentTab(item.id);
                 }}
-                className={`w-full flex items-center gap-3 px-3.5 py-2 rounded-lg text-xs font-semibold tracking-wide transition-all duration-150 ${
+                className={`ios-nav-item w-full flex items-center gap-3 px-3.5 py-2.5 text-[14px] font-medium transition-all duration-150 ${
                   currentTab === item.id
-                    ? "bg-brand-50 dark:bg-brand-950/40 text-brand-600 dark:text-brand-400 border-l-2 border-brand-600 rounded-l-none"
-                    : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/40 hover:text-slate-900 dark:hover:text-white"
+                    ? "active"
+                    : "text-slate-700 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/5"
                 }`}
               >
                 <Icon className="w-4 h-4 shrink-0" />
@@ -767,29 +715,6 @@ export default function App() {
           })}
         </nav>
 
-        {/* Bottom details / logout */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-          <button
-            onClick={handleToggleTheme}
-            className="w-full flex items-center justify-between px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/40 hover:text-slate-900 dark:hover:text-white transition"
-          >
-            <div className="flex items-center gap-3">
-              {settings.theme === "dark" ? <Sun className="w-4 h-4 text-amber-500" /> : <Moon className="w-4 h-4 text-brand-500" />}
-              <span>{settings.theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
-            </div>
-            <div className={`w-8 h-4 rounded-full p-0.5 transition-colors duration-200 ${settings.theme === "dark" ? "bg-brand-600" : "bg-slate-200 dark:bg-slate-700"}`}>
-              <div className={`w-3 h-3 rounded-full bg-white transition-transform duration-200 ${settings.theme === "dark" ? "translate-x-4" : "translate-x-0"}`} />
-            </div>
-          </button>
-
-          <button
-            onClick={handleLogout}
-            className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-700 dark:hover:text-red-300 transition"
-          >
-            <LogOut className="w-4 h-4" />
-            Logout
-          </button>
-        </div>
       </aside>
 
       {/* Mobile Drawer Sidebar */}
@@ -800,21 +725,11 @@ export default function App() {
             animate={{ x: 0 }}
             exit={{ x: -260 }}
             transition={{ type: "tween", duration: 0.2 }}
-            className="lg:hidden fixed inset-y-0 left-0 w-[260px] bg-white dark:bg-slate-900 text-slate-900 dark:text-white shrink-0 z-50 flex flex-col border-r border-slate-200 dark:border-slate-800 print:hidden h-full shadow-2xl"
+            className="ios-drawer app-drawer fixed inset-y-0 left-0 w-[260px] text-slate-900 dark:text-white shrink-0 z-50 flex flex-col border-r border-slate-200 dark:border-slate-800 print:hidden h-full shadow-2xl"
           >
-            {/* Brand details - closes via tapping the backdrop or the bottom nav's menu toggle, no separate close button needed */}
-            <div className="p-6 border-b border-slate-200 dark:border-slate-800 flex items-center gap-3">
-              <div className="p-2 bg-brand-600 rounded-xl text-white shrink-0">
-                <Building className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <span className="text-xs font-black truncate block">{displayName || "Workspace"}</span>
-              </div>
-            </div>
-
             {/* Navigation links */}
-            <nav className="flex-1 p-4 space-y-1.5 overflow-y-auto">
-              {navItems.map((item) => {
+            <nav className="flex-1 p-3 pt-6 space-y-1 overflow-y-auto">
+              {navItems.filter(item => !["dashboard", "spaylater", "lending"].includes(item.id)).map((item) => {
                 const Icon = item.icon;
                 return (
                   <button
@@ -823,11 +738,11 @@ export default function App() {
                       setCurrentTab(item.id);
                       setMobileMenuOpen(false);
                     }}
-                    className={`w-full flex items-center gap-3 px-3.5 py-2 rounded-lg text-xs font-semibold tracking-wide transition-all duration-150 ${
-                      currentTab === item.id
-                        ? "bg-brand-50 dark:bg-brand-950/40 text-brand-600 dark:text-brand-400 border-l-2 border-brand-600 rounded-l-none"
-                        : "text-slate-600 dark:text-slate-400 hover:bg-slate-50 dark:hover:bg-slate-800/40 hover:text-slate-900 dark:hover:text-white"
-                    }`}
+                    className={`ios-nav-item w-full flex items-center gap-3 px-3.5 py-2.5 text-[14px] font-medium transition-all duration-150 ${
+                  currentTab === item.id
+                    ? "active"
+                    : "text-slate-700 dark:text-slate-300 hover:bg-black/5 dark:hover:bg-white/5"
+                }`}
                   >
                     <Icon className="w-4 h-4 shrink-0" />
                     {item.label}
@@ -836,29 +751,6 @@ export default function App() {
               })}
             </nav>
 
-            {/* Bottom details / logout */}
-            <div className="p-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
-              <button
-                onClick={handleToggleTheme}
-                className="w-full flex items-center justify-between px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/40 hover:text-slate-900 dark:hover:text-white transition"
-              >
-                <div className="flex items-center gap-3">
-                  {settings.theme === "dark" ? <Sun className="w-4 h-4 text-amber-500" /> : <Moon className="w-4 h-4 text-brand-500" />}
-                  <span>{settings.theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
-                </div>
-                <div className={`w-8 h-4 rounded-full p-0.5 transition-colors duration-200 ${settings.theme === "dark" ? "bg-brand-600" : "bg-slate-200 dark:bg-slate-700"}`}>
-                  <div className={`w-3 h-3 rounded-full bg-white transition-transform duration-200 ${settings.theme === "dark" ? "translate-x-4" : "translate-x-0"}`} />
-                </div>
-              </button>
-
-              <button
-                onClick={handleLogout}
-                className="w-full flex items-center gap-3 px-4 py-2.5 rounded-xl text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-900/20 hover:text-red-700 dark:hover:text-red-300 transition"
-              >
-                <LogOut className="w-4 h-4" />
-                Logout
-              </button>
-            </div>
           </motion.aside>
         )}
       </AnimatePresence>
@@ -867,12 +759,12 @@ export default function App() {
       {mobileMenuOpen && (
         <div
           onClick={() => setMobileMenuOpen(false)}
-          className="fixed inset-0 bg-black/40 z-[45] lg:hidden print:hidden"
+          className="fixed inset-0 bg-black/40 z-[45] app-drawer print:hidden"
         />
       )}
 
       {/* Main Content canvas view container */}
-      <main className="flex-1 p-4 pb-24 md:px-8 md:pt-8 lg:p-8 overflow-x-hidden min-h-0 print:p-0">
+      <main className="app-main flex-1 p-4 md:px-8 md:pt-8 lg:p-8 overflow-x-hidden min-h-0 print:p-0">
         <AnimatePresence mode="wait">
           <motion.div
             key={currentTab}
@@ -884,6 +776,13 @@ export default function App() {
             transition={{ duration: 0.15 }}
             className="max-w-6xl mx-auto h-full"
           >
+            {currentTab !== "settings" && (
+              <div className="app-dock flex justify-end -mb-1">
+                <button type="button" onClick={() => setCurrentTab("settings")} className="ios-icon-btn" aria-label="Settings" title="Settings">
+                  <SettingsIcon className="w-[18px] h-[18px]" />
+                </button>
+              </div>
+            )}
             <Suspense fallback={
               <div className="flex h-64 flex-col items-center justify-center gap-3">
                 <div className="w-8 h-8 border-4 border-brand-600 border-t-transparent rounded-full animate-spin" />
@@ -947,6 +846,7 @@ export default function App() {
                 entries={creditCardEntries}
                 settings={settings}
                 onAddEntry={handleAddCreditCardEntry}
+                onUpdateSettings={handleUpdateSettings}
                 onEditEntry={handleEditCreditCardEntry}
                 onDeleteEntry={handleDeleteCreditCardEntry}
               />
@@ -959,25 +859,8 @@ export default function App() {
               />
             )}
 
-            {currentTab === "archives" && (
-              <Archives
-                archives={archives}
-                settings={settings}
-                onRestoreArchive={handleRestoreArchive}
-              />
-            )}
-
-            {currentTab === "reports" && (
-              <Reports
-                customers={customers}
-                purchases={purchases}
-                payments={payments}
-                loans={loans}
-                settings={settings}
-                activeCycle={activeCycle}
-              />
-            )}
-
+            
+            
             {currentTab === "settings" && (
               <Settings
                 settings={settings}
@@ -989,6 +872,21 @@ export default function App() {
                 onUpdateDisplayName={handleUpdateDisplayName}
                 onRefreshBackups={refreshBackups}
                 onRefreshLogs={refreshLogs}
+                onToggleTheme={handleToggleTheme}
+                onLogout={handleLogout}
+                archivesView={<Archives
+                archives={archives}
+                settings={settings}
+                onRestoreArchive={handleRestoreArchive}
+              />}
+                reportsView={<Reports
+                customers={customers}
+                purchases={purchases}
+                payments={payments}
+                loans={loans}
+                settings={settings}
+                activeCycle={activeCycle}
+              />}
               />
             )}
             </Suspense>
@@ -1012,70 +910,9 @@ export default function App() {
           Hidden while the mobile drawer is open - otherwise this fixed bar
           visually overlaps the drawer's own bottom content (e.g. Logout). */}
       {!mobileMenuOpen && (
-      <nav
-        className="lg:hidden fixed bottom-0 inset-x-0 z-40 bg-white dark:bg-slate-900 border-t border-slate-200 dark:border-slate-800 flex items-stretch justify-around print:hidden"
-        style={{ paddingBottom: "env(safe-area-inset-bottom)" }}
-      >
-        {[
-          { id: "dashboard", label: "Home", icon: LayoutDashboard },
-          { id: "spaylater", label: "SPayLater", icon: CreditCard }
-        ].map(item => {
-          const Icon = item.icon;
-          const active = currentTab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setCurrentTab(item.id)}
-              className={`flex-1 flex flex-col items-center justify-center gap-0.5 py-2.5 min-h-[56px] ${
-                active ? "text-brand-600 dark:text-brand-400" : "text-slate-500 dark:text-slate-400"
-              }`}
-            >
-              <Icon className="w-5 h-5" />
-              <span className="text-[9px] font-semibold">{item.label}</span>
-            </button>
-          );
-        })}
-
-        <button
-          onClick={() => setQuickAddChoiceOpen(true)}
-          className="flex-1 flex flex-col items-center justify-center min-h-[56px]"
-          title="Add transaction"
-          aria-label="Add transaction"
-        >
-          <span className="-mt-6 w-12 h-12 rounded-full bg-brand-600 text-white shadow-lg shadow-brand-600/30 flex items-center justify-center">
-            <Plus className="w-6 h-6" />
-          </span>
-        </button>
-
-        {[
-          { id: "lending", label: "Loans", icon: Calculator }
-        ].map(item => {
-          const Icon = item.icon;
-          const active = currentTab === item.id;
-          return (
-            <button
-              key={item.id}
-              onClick={() => setCurrentTab(item.id)}
-              className={`flex-1 flex flex-col items-center justify-center gap-0.5 py-2.5 min-h-[56px] ${
-                active ? "text-brand-600 dark:text-brand-400" : "text-slate-500 dark:text-slate-400"
-              }`}
-            >
-              <Icon className="w-5 h-5" />
-              <span className="text-[9px] font-semibold">{item.label}</span>
-            </button>
-          );
-        })}
-
-        <button
-          onClick={() => setMobileMenuOpen(true)}
-          className={`flex-1 flex flex-col items-center justify-center gap-0.5 py-2.5 min-h-[56px] ${
-            ["budget", "reports", "creditcard", "archives", "settings"].includes(currentTab) ? "text-brand-600 dark:text-brand-400" : "text-slate-500 dark:text-slate-400"
-          }`}
-        >
-          <Menu className="w-5 h-5" />
-          <span className="text-[9px] font-semibold">More</span>
-        </button>
-      </nav>
+        <div className="app-dock">
+          <FloatingDock currentTab={currentTab} onSelect={setCurrentTab} />
+        </div>
       )}
 
       {/* Quick Add choice sheet - pick between logging a payment against an

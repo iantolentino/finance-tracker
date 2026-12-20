@@ -22,6 +22,7 @@ import {
 import html2canvas from "html2canvas-pro";
 import { Loan, LoanPayment, SystemSettings } from "../types";
 import { confirmDialog, notify } from "../dialogs";
+import { solveLoan, loanSchedule, paidMap, addMonthsISO, todayStr, ScheduleRow } from "../schedule";
 
 interface LendingProps {
   loans: Loan[];
@@ -54,7 +55,10 @@ export default function Lending({
 
   // States
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("All");
+  const [statusFilter, setStatusFilter] = useState<string>("Active");
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
+  const [optimistic, setOptimistic] = useState<Record<string, boolean>>({});
   const [selectedLoanId, setSelectedLoanId] = useState<string | null>(initialSelectedLoanId ?? null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(Boolean(initialSelectedLoanId));
   const selectLoan = (id: string) => { setSelectedLoanId(id); setMobileDetailOpen(true); };
@@ -65,7 +69,7 @@ export default function Lending({
   }, []);
 
   // Modals state
-  const [loanModal, setLoanModal] = useState<{ open: boolean; editId?: string; borrowerName: string; contactNumber: string; address: string; principalAmount: number; loanDate: string; dueDate: string; paymentSchedule: string; interestType: "Fixed Amount" | "Percentage"; interestValue: number; notes: string }>({
+  const [loanModal, setLoanModal] = useState<{ open: boolean; editId?: string; borrowerName: string; contactNumber: string; address: string; principalAmount: number; loanDate: string; dueDate: string; paymentSchedule: string; interestType: "Fixed Amount" | "Percentage"; interestValue: number; notes: string; useTerms?: boolean; termMonths?: number; monthlyRate?: number; method?: "flat" | "reducing" }>({
     open: false,
     borrowerName: "",
     contactNumber: "",
@@ -236,13 +240,47 @@ export default function Lending({
     return { totalPrincipalGranted, totalInterestGained, totalCollected, totalOutstanding };
   }, [computedLoans]);
 
+  // Tick / untick a loan month: ticking logs a repayment, unticking removes it.
+  const toggleLoanMonth = async (loan: Loan, row: ScheduleRow) => {
+    if (togglingKey) return;
+    const key = `${loan.id}:${row.index}`;
+    setTogglingKey(key);
+    setOptimistic(o => ({ ...o, [key]: !row.paid }));
+    try {
+      const map = paidMap(loan.paidMonths, 0);
+      if (row.paid) {
+        const pid = map[row.index];
+        if (pid && pid !== "legacy" && loan.payments.some(p => p.id === pid)) await onDeleteLoanPayment(loan.id, pid);
+        delete map[row.index];
+      } else {
+        const updated = await onAddLoanPayment(loan.id, {
+          paymentDate: todayStr(),
+          amountPaid: row.amount,
+          paymentMethod: "Cash",
+          notes: loan.termMonths ? `Month ${row.index + 1} of ${loan.termMonths}` : ""
+        });
+        const last = updated?.payments?.[updated.payments.length - 1];
+        map[row.index] = last?.id || "legacy";
+      }
+      await onEditLoan(loan.id, { paidMonths: map });
+    } catch {
+      notify("Could not update this month. Check your connection and try again.", "error");
+    } finally {
+      setTogglingKey(null);
+      setOptimistic(o => { const n = { ...o }; delete n[key]; return n; });
+    }
+  };
+
   // Save Loan
   const handleSaveLoan = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!loanModal.borrowerName.trim() || loanModal.principalAmount <= 0) return;
     setIsLoading(true);
     try {
-      const payload = {
+      const terms = loanModal.useTerms && loanModal.termMonths
+        ? solveLoan(Number(loanModal.principalAmount), loanModal.termMonths, Number(loanModal.monthlyRate) || 0, loanModal.method || "flat")
+        : null;
+      const payload: Partial<Loan> = {
         borrowerName: loanModal.borrowerName,
         contactNumber: loanModal.contactNumber,
         address: loanModal.address,
@@ -253,7 +291,16 @@ export default function Lending({
         interestType: loanModal.interestType,
         interestValue: Number(loanModal.interestValue),
         notes: loanModal.notes,
-        status: "Active" as const
+        status: "Active" as const,
+        ...(terms ? {
+          interestType: "Fixed Amount" as const,
+          interestValue: terms.totalInterest,
+          paymentSchedule: "Monthly",
+          dueDate: addMonthsISO(loanModal.loanDate, loanModal.termMonths!),
+          termMonths: loanModal.termMonths,
+          monthlyRate: Number(loanModal.monthlyRate) || 0,
+          method: loanModal.method || "flat"
+        } : {})
       };
 
       if (loanModal.editId) {
@@ -326,60 +373,32 @@ export default function Lending({
 
   return (
     <div className="space-y-6">
-      {/* Header section */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm gap-4">
-        <div>
-          <h2 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-            <Calculator className="w-5 h-5 text-brand-500" />
-            Lending Management (Cash Loans)
-          </h2>
-          <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-            Independently track cash loans, computed fixed or percentage interest values, and borrower summaries.
-          </p>
-        </div>
-        <div>
-          <button
-            onClick={() => setLoanModal({ open: true, borrowerName: "", contactNumber: "", address: "", principalAmount: 0, loanDate: new Date().toISOString().split("T")[0], dueDate: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString().split("T")[0], paymentSchedule: "On Due Date", interestType: "Percentage", interestValue: 10, notes: "" })}
-            className="w-full sm:w-auto inline-flex items-center justify-center px-4 py-2 text-sm font-medium text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-sm hover:shadow transition"
-          >
-            <Plus className="w-4 h-4 mr-2" />
-            Issue New Cash Loan
-          </button>
-        </div>
-      </div>
-
       {/* Split layout */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
         {/* Left Side: Borrowers List */}
         <div className={`${mobileDetailOpen ? "hidden lg:block" : ""} lg:col-span-1 space-y-4`}>
           <div className="bg-white dark:bg-slate-900 p-4 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-3">
             <div className="flex items-center justify-between">
-              <h3 className="font-semibold text-slate-800 dark:text-slate-200 text-sm">Active Loans ({filteredLoans.length})</h3>
-            </div>
-
-            {/* Search Input */}
-            <div className="relative">
-              <Search className="absolute left-3 top-2.5 h-4 w-4 text-slate-400 dark:text-slate-500" />
-              <input
-                type="text"
-                placeholder="Search borrower, phone, notes..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-1.5 text-xs rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50 dark:bg-slate-800/50"
-              />
+              <h3 className="font-semibold text-slate-800 dark:text-slate-200 text-sm whitespace-nowrap">Active Loans ({filteredLoans.length})</h3>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => setSummaryOpen(true)} className="ios-btn-tinted px-3 h-9 text-[13px] font-semibold whitespace-nowrap">Summary</button>
+                <button
+                  onClick={() => setLoanModal({ open: true, borrowerName: "", contactNumber: "", address: "", principalAmount: 0, loanDate: todayStr(), dueDate: todayStr(), paymentSchedule: "Monthly", interestType: "Fixed Amount", interestValue: 0, notes: "", useTerms: true, termMonths: 3, monthlyRate: 5, method: "flat" })}
+                  className="ios-btn-filled h-9 px-3 inline-flex items-center gap-1 text-[13px] font-semibold whitespace-nowrap"
+                >
+                  <Plus className="w-4 h-4" />
+                  Add New Loan
+                </button>
+              </div>
             </div>
 
             {/* Filter Tabs */}
-            <div className="flex border-b border-slate-100 dark:border-slate-800 text-[11px] font-medium text-slate-500 dark:text-slate-400 gap-1 pb-1 overflow-x-auto">
-              {["All", "Active", "Completed", "Overdue"].map((status) => (
+            <div className="ios-segmented">
+              {["Active", "Overdue", "Completed", "All"].map((status) => (
                 <button
                   key={status}
                   onClick={() => setStatusFilter(status)}
-                  className={`px-2.5 py-1 rounded-lg shrink-0 transition ${
-                    statusFilter === status
-                      ? "bg-brand-50 dark:bg-brand-900/30 text-brand-600 font-semibold"
-                      : "hover:bg-slate-50 dark:hover:bg-slate-800/50 hover:text-slate-800 dark:text-slate-200"
-                  }`}
+                  className={statusFilter === status ? "on" : ""}
                 >
                   {status}
                 </button>
@@ -387,79 +406,30 @@ export default function Lending({
             </div>
 
             {/* List container */}
-            <div className="space-y-2 overflow-y-auto max-h-[420px] pr-1">
+            <div className="grid grid-cols-2 lg:grid-cols-1 gap-2">
               {filteredLoans.length === 0 ? (
-                <div className="text-center py-12 text-xs text-slate-300 dark:text-slate-600">
+                <div className="col-span-2 lg:col-span-1 text-center py-12 text-sm text-slate-400">
                   No lending records found.
                 </div>
               ) : (
                 filteredLoans.map((l) => (
-                  <div
+                  <button
+                    type="button"
                     key={l.id}
                     onClick={() => selectLoan(l.id)}
-                    className={`p-3 rounded-xl border cursor-pointer transition flex items-center justify-between ${
-                      selectedLoanId === l.id
-                        ? "bg-slate-900 border-slate-900 text-white shadow-sm"
-                        : "bg-white dark:bg-slate-900 border-slate-100 dark:border-slate-800 hover:bg-slate-50/50 dark:bg-slate-800/50"
-                    }`}
+                    className={`ios-cell text-left p-3 min-h-[68px] flex flex-col justify-between gap-1.5 ${selectedLoanId === l.id ? "selected" : ""}`}
                   >
-                    <div className="space-y-1">
-                      <h4 className="font-semibold text-xs leading-none">
-                        {l.borrowerName}
-                      </h4>
-                      <p className={`text-[10px] ${selectedLoanId === l.id ? "text-slate-300 dark:text-slate-600" : "text-slate-400 dark:text-slate-500"}`}>
-                        Principal: {formatCurrency(l.principalAmount)}
-                      </p>
-                      <div className="flex items-center gap-1.5 mt-1">
-                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
-                          l.status === "Completed"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : l.status === "Overdue"
-                            ? "bg-red-100 dark:bg-red-900/30 text-red-800"
-                            : "bg-brand-100 text-brand-800"
-                        }`}>
-                          {l.status}
-                        </span>
-                        <span className={`text-[9px] ${selectedLoanId === l.id ? "text-slate-400 dark:text-slate-500" : "text-slate-400 dark:text-slate-500"}`}>
-                          Interest: {l.interestType === "Percentage" ? `${l.interestValue}%` : formatCurrency(l.interestValue)}
-                        </span>
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <span className="block text-xs font-bold">
-                        {formatCurrency(l.remainingBalance)}
-                      </span>
-                      <span className={`text-[9px] block mt-0.5 ${selectedLoanId === l.id ? "text-slate-400 dark:text-slate-500" : "text-slate-400 dark:text-slate-500"}`}>
-                        Due of {formatCurrency(l.totalDue)}
-                      </span>
-                    </div>
-                  </div>
+                    <span className="block text-[14px] font-semibold text-slate-900 dark:text-white truncate w-full">{l.borrowerName}</span>
+                    <span className="flex items-baseline justify-between gap-2 w-full text-[13px] font-semibold tabular-nums">
+                      <span className="ios-green">{formatCurrency(l.totalPaid)}</span>
+                      <span className="ios-red">{formatCurrency(l.remainingBalance)}</span>
+                    </span>
+                  </button>
                 ))
               )}
             </div>
           </div>
 
-          {/* Totals Summary */}
-          <div className="bg-slate-50 dark:bg-slate-800/50 rounded-2xl p-4 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-400 space-y-2">
-            <h4 className="font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-2 text-[10px]">Lending Portfolio Metrics</h4>
-            <div className="flex justify-between">
-              <span>Total Principal Issued:</span>
-              <span className="font-semibold text-slate-900 dark:text-white">{formatCurrency(lendingTotals.totalPrincipalGranted)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Computed Interest Revenue:</span>
-              <span className="font-semibold text-brand-600">+{formatCurrency(lendingTotals.totalInterestGained)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span>Total Payments Collected:</span>
-              <span className="font-semibold text-emerald-600">{formatCurrency(lendingTotals.totalCollected)}</span>
-            </div>
-            <div className="h-px bg-slate-200 my-1.5" />
-            <div className="flex justify-between font-bold text-slate-950 dark:text-white text-sm">
-              <span>Remaining Portfolio Due:</span>
-              <span className="text-orange-600">{formatCurrency(lendingTotals.totalOutstanding)}</span>
-            </div>
-          </div>
         </div>
 
         {/* Right Side: Loan Details / Borrower Profile */}
@@ -479,7 +449,7 @@ export default function Lending({
             <div className="space-y-6">
               {/* Profile Card Header */}
               <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm">
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-50 dark:border-slate-800/50 pb-4">
+                <div className="flex items-start justify-between gap-3 border-b border-slate-50 dark:border-slate-800/50 pb-4">
                   <div>
                     <div className="flex items-center gap-2">
                       <h3 className="text-lg font-bold text-slate-900 dark:text-white">{selectedLoanInfo.borrowerName}</h3>
@@ -510,7 +480,10 @@ export default function Lending({
                     </div>
                   </div>
 
-                  <div className="flex gap-2">
+                  <div className="flex gap-1.5 shrink-0">
+                    <button onClick={() => setReceiptModalOpen(true)} className="ios-icon-btn" title="Loan Agreement / SOA" aria-label="Loan Agreement / SOA">
+                      <FileText className="w-[18px] h-[18px]" />
+                    </button>
                     <button
                       onClick={() => setLoanModal({
                         open: true,
@@ -523,27 +496,24 @@ export default function Lending({
                         dueDate: selectedLoanInfo.dueDate,
                         paymentSchedule: selectedLoanInfo.paymentSchedule,
                         interestType: selectedLoanInfo.interestType,
+                        useTerms: !!selectedLoanInfo.termMonths,
+                        termMonths: selectedLoanInfo.termMonths,
+                        monthlyRate: selectedLoanInfo.monthlyRate,
+                        method: selectedLoanInfo.method,
                         interestValue: selectedLoanInfo.interestValue,
                         notes: selectedLoanInfo.notes
                       })}
-                      className="inline-flex items-center justify-center p-2 text-slate-600 dark:text-slate-400 bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 transition"
+                      className="ios-icon-btn"
                       title="Edit Loan"
                     >
                       <Edit className="w-4 h-4" />
                     </button>
                     <button
                       onClick={() => handleDeleteLoanClick(selectedLoanInfo.id, selectedLoanInfo.borrowerName)}
-                      className="inline-flex items-center justify-center p-2 text-red-600 bg-red-50 hover:bg-red-100 dark:bg-red-900/30 rounded-xl border border-red-100 dark:border-red-900/40 transition"
+                      className="ios-icon-btn danger"
                       title="Delete Loan"
                     >
                       <Trash2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => setReceiptModalOpen(true)}
-                      className="inline-flex items-center justify-center px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl shadow-sm transition"
-                    >
-                      <FileText className="w-3.5 h-3.5 mr-1.5" />
-                      Loan Agreement / SOA
                     </button>
                   </div>
                 </div>
@@ -588,22 +558,40 @@ export default function Lending({
                 )}
               </div>
 
+              {/* Monthly schedule: tick a month when it's paid */}
+              {(() => {
+                const loan = selectedLoanInfo;
+                const legacyAmount = loan.termMonths ? 0 : (paidMap(loan.paidMonths, 0)[0] ? loan.totalDue : loan.remainingBalance);
+                const rows = loanSchedule(loan, legacyAmount);
+                return (
+                  <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-2">
+                    <ul className="divide-y divide-slate-100 dark:divide-white/10">
+                      {rows.map(r => {
+                        const k = `${loan.id}:${r.index}`;
+                        const row = k in optimistic ? { ...r, paid: optimistic[k] } : r;
+                        const overdue = !row.paid && row.due < todayStr();
+                        return (
+                          <li key={row.index} className="py-2.5 flex items-center gap-3">
+                            <button type="button" onClick={() => toggleLoanMonth(loan, r)} disabled={!!togglingKey} aria-label={row.paid ? "Mark as unpaid" : "Mark as paid"} className={`ios-check ${row.paid ? "on" : ""}`}>
+                              {row.paid && <CheckCircle className="w-[26px] h-[26px]" />}
+                            </button>
+                            <span className="flex-1 min-w-0">
+                              <span className="block text-[15px] font-medium text-slate-900 dark:text-white">{new Date(row.due + "T00:00:00").toLocaleDateString("en-PH", { month: "long", year: "numeric" })}</span>
+                              <span className={`block text-[13px] ${overdue ? "ios-red" : "text-slate-500 dark:text-slate-400"}`}>Due {row.due}</span>
+                            </span>
+                            <span className={`text-[15px] font-semibold tabular-nums ${row.paid ? "ios-green" : overdue ? "ios-red" : "text-slate-900 dark:text-white"}`}>{formatCurrency(row.amount)}</span>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                );
+              })()}
+
               {/* Repayments log */}
               <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-50 dark:border-slate-800/50 pb-2">
-                  <h4 className="font-semibold text-sm text-slate-800 dark:text-slate-200">Repayment Installments ({selectedLoanInfo.payments.length})</h4>
-                  <button
-                    onClick={() => setPaymentModal({
-                      open: true,
-                      paymentDate: new Date().toISOString().split("T")[0],
-                      amountPaid: 0,
-                      paymentMethod: "Cash",
-                      notes: ""
-                    })}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition"
-                  >
-                    <Plus className="w-3 h-3" /> Record Repayment
-                  </button>
+                  <h4 className="font-semibold text-sm text-slate-800 dark:text-slate-200">Payment Logs ({selectedLoanInfo.payments.length})</h4>
                 </div>
 
                 <div className="overflow-x-auto">
@@ -676,8 +664,8 @@ export default function Lending({
 
       {/* 1. Loan Add/Edit Modal */}
       {loanModal.open && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-md overflow-hidden shadow-xl animate-in fade-in zoom-in">
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={async () => { if (await confirmDialog("Discard this loan?", "Discard", "Continue")) setLoanModal({ ...loanModal, open: false }); }}>
+          <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto shadow-xl animate-in fade-in zoom-in" onClick={(e) => e.stopPropagation()}>
             <div className="p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between">
               <h4 className="font-bold text-slate-900 dark:text-white">
                 {loanModal.editId ? "Modify Cash Loan Details" : "Record New Cash Loan"}
@@ -722,6 +710,48 @@ export default function Lending({
                 </div>
               </div>
 
+              {loanModal.useTerms ? (() => {
+                const months = loanModal.termMonths || 0;
+                const calc = loanModal.principalAmount > 0 && months > 0 ? solveLoan(Number(loanModal.principalAmount), months, Number(loanModal.monthlyRate) || 0, loanModal.method || "flat") : null;
+                return (
+                  <>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Principal Amount (PHP) *</label>
+                      <input type="number" min={1} required inputMode="decimal" placeholder="0.00" value={loanModal.principalAmount || ""} onChange={(e) => setLoanModal({ ...loanModal, principalAmount: Number(e.target.value) })} className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50 dark:bg-slate-800/50" />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Months</label>
+                      <div className="ios-segmented">
+                        {[1, 2, 3, 6, 12].map(m => (
+                          <button key={m} type="button" onClick={() => setLoanModal({ ...loanModal, termMonths: m })} className={months === m ? "on" : ""}>{m}</button>
+                        ))}
+                      </div>
+                    </div>
+                    <div className="grid grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Interest % / month</label>
+                        <input type="number" min={0} step="0.01" required inputMode="decimal" value={loanModal.monthlyRate ?? ""} onChange={(e) => setLoanModal({ ...loanModal, monthlyRate: e.target.value === "" ? undefined : Number(e.target.value) })} className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50 dark:bg-slate-800/50" />
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Loan Date</label>
+                        <input type="date" required value={loanModal.loanDate} onChange={(e) => setLoanModal({ ...loanModal, loanDate: e.target.value })} className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50 dark:bg-slate-800/50" />
+                      </div>
+                    </div>
+                    <div className="ios-segmented">
+                      <button type="button" onClick={() => setLoanModal({ ...loanModal, method: "flat" })} className={(loanModal.method || "flat") === "flat" ? "on" : ""}>Flat rate</button>
+                      <button type="button" onClick={() => setLoanModal({ ...loanModal, method: "reducing" })} className={loanModal.method === "reducing" ? "on" : ""}>Reducing balance</button>
+                    </div>
+                    {calc && (
+                      <div className="ios-cell p-3 grid grid-cols-3 gap-2 text-center">
+                        <div><span className="block text-[11px] text-slate-500 dark:text-slate-400">Monthly</span><span className="block text-[15px] font-semibold text-slate-900 dark:text-white">{formatCurrency(calc.rows[0].payment)}</span></div>
+                        <div><span className="block text-[11px] text-slate-500 dark:text-slate-400">Interest</span><span className="block text-[15px] font-semibold text-slate-900 dark:text-white">{formatCurrency(calc.totalInterest)}</span></div>
+                        <div><span className="block text-[11px] text-slate-500 dark:text-slate-400">Total Due</span><span className="block text-[15px] font-semibold text-slate-900 dark:text-white">{formatCurrency(calc.totalDue)}</span></div>
+                      </div>
+                    )}
+                  </>
+                );
+              })() : (
+                <>
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Principal Amount (PHP) *</label>
@@ -797,6 +827,9 @@ export default function Lending({
                 </div>
               </div>
 
+                </>
+              )}
+
               <div>
                 <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Loan Agreement / Notes</label>
                 <textarea
@@ -809,13 +842,6 @@ export default function Lending({
               </div>
 
               <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setLoanModal({ ...loanModal, open: false })}
-                  className="flex-1 py-2 text-xs font-semibold text-slate-600 dark:text-slate-400 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 rounded-xl transition"
-                >
-                  Cancel
-                </button>
                 <button
                   type="submit"
                   disabled={isLoading}
@@ -1065,6 +1091,30 @@ export default function Lending({
                   <span className="font-medium text-slate-300 dark:text-slate-600">Borrower Signature / Date</span>
                 </div>
               </div>
+            </div>
+          </div>
+        </div>
+      )}
+      {summaryOpen && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setSummaryOpen(false)}>
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 w-full max-w-sm text-xs text-slate-600 dark:text-slate-400 space-y-2" onClick={(e) => e.stopPropagation()}>
+            <h4 className="font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider mb-2 text-[10px]">Lending Portfolio Metrics</h4>
+            <div className="flex justify-between">
+              <span>Total Principal Issued:</span>
+              <span className="font-semibold text-slate-900 dark:text-white">{formatCurrency(lendingTotals.totalPrincipalGranted)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Computed Interest Revenue:</span>
+              <span className="font-semibold text-brand-600">+{formatCurrency(lendingTotals.totalInterestGained)}</span>
+            </div>
+            <div className="flex justify-between">
+              <span>Total Payments Collected:</span>
+              <span className="font-semibold text-emerald-600">{formatCurrency(lendingTotals.totalCollected)}</span>
+            </div>
+            <div className="h-px bg-slate-200 my-1.5" />
+            <div className="flex justify-between font-bold text-slate-950 dark:text-white text-sm">
+              <span>Remaining Portfolio Due:</span>
+              <span className="text-orange-600">{formatCurrency(lendingTotals.totalOutstanding)}</span>
             </div>
           </div>
         </div>

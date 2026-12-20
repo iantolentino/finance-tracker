@@ -17,11 +17,14 @@ import {
   ArrowRight,
   Printer,
   ChevronRight,
+  ChevronLeft,
+  Share,
   TrendingUp,
   Download
 } from "lucide-react";
 import { Customer, Purchase, Payment, SystemSettings } from "../types";
 import { confirmDialog, notify } from "../dialogs";
+import { purchaseSchedule, paidMap, monthKey, monthLabel, shiftMonth, todayStr, ScheduleRow } from "../schedule";
 
 // "<prefix>-<ms>" -> ms (0 if the id isn't in that shape).
 const idTime = (id: string) => Number(id.split("-")[1]) || 0;
@@ -31,10 +34,11 @@ const toLocalDateStr = (d: Date) =>
 
 // Half-month cycle: bought 1st-15th -> due end of that month;
 // bought 16th-end -> due the 15th of next month.
-export const defaultDueDate = (today = new Date()) => {
+export const defaultDueDate = (today = new Date(), dueDay = 15) => {
   const y = today.getFullYear(), m = today.getMonth();
-  // Day 0 of the following month = last day of this month.
-  return toLocalDateStr(today.getDate() <= 15 ? new Date(y, m + 1, 0) : new Date(y, m + 1, 15));
+  const day = Math.min(Math.max(1, dueDay || 15), 28);
+  // On or before the due day -> this month's due day; after it -> next month's.
+  return toLocalDateStr(today.getDate() <= day ? new Date(y, m, day) : new Date(y, m + 1, day));
 };
 
 // Shift a YYYY-MM-DD due date by k months; an end-of-month date stays end-of-month.
@@ -121,7 +125,15 @@ export default function SPayLater({
 
   // Search & filter state
   const [searchQuery, setSearchQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<string>("All");
+  const [statusFilter, setStatusFilter] = useState<string>("Active");
+  const [summaryOpen, setSummaryOpen] = useState(false);
+  const [viewMonth, setViewMonth] = useState(() => monthKey(new Date()));
+  const [scheduleFor, setScheduleFor] = useState<string | null>(null);
+  const [togglingKey, setTogglingKey] = useState<string | null>(null);
+  // Tick shows instantly; the server catches up behind it.
+  const [optimistic, setOptimistic] = useState<Record<string, boolean>>({});
+  const shownPaid = (p: Purchase, row: ScheduleRow) => { const k = `${p.id}:${row.index}`; return k in optimistic ? optimistic[k] : row.paid; };
+  const monthAutoPicked = useRef(false);
   const [showAllCustomers, setShowAllCustomers] = useState(false);
   const [installmentEdit, setInstallmentEdit] = useState<{ purchase: Purchase; paid: number; recordPayment: boolean; method: string } | null>(null);
   const [selectedCustomerId, setSelectedCustomerId] = useState<string | null>(initialSelectedCustomerId ?? null);
@@ -155,7 +167,7 @@ export default function SPayLater({
     quantity: 1,
     originalCost: 0,
     totalAmount: 0,
-    dueDate: defaultDueDate(),
+    dueDate: defaultDueDate(new Date(), Number(settings.defaultBillingDate)),
     installmentMonths: 1,
     remarks: ""
   });
@@ -215,17 +227,81 @@ export default function SPayLater({
     }).sort((a, b) => b.lastActivity - a.lastActivity);
   }, [cycleCustomers, purchases, payments, activeCycle]);
 
+  // Installment rows (one per month) for every purchase in the active cycle.
+  const scheduleByPurchase = useMemo(() => {
+    const map: Record<string, ScheduleRow[]> = {};
+    purchases.forEach(p => { if (p.billingCycle === activeCycle) map[p.id] = purchaseSchedule(p); });
+    return map;
+  }, [purchases, activeCycle]);
+
+  // Per customer: what falls due in the month being viewed.
+  const monthCustomers = useMemo(() => {
+    const today = todayStr();
+    return computedCustomers.map(c => {
+      const own = purchases.filter(p => p.customerId === c.id && p.billingCycle === activeCycle);
+      const rows = own.flatMap(p => (scheduleByPurchase[p.id] || []).filter(r => monthKey(r.due) === viewMonth).map(r => ({ purchase: p, row: r })));
+      const monthPaid = rows.filter(x => x.row.paid).reduce((s, x) => s + x.row.amount, 0);
+      const monthUnpaid = rows.filter(x => !x.row.paid).reduce((s, x) => s + x.row.amount, 0);
+      const overdue = rows.some(x => !x.row.paid && x.row.due < today);
+      const monthStatus = rows.length > 0 && monthUnpaid === 0 ? "Fully Paid" : overdue ? "Overdue" : "Active";
+      return { ...c, monthRows: rows, monthPaid, monthUnpaid, monthStatus, hasPurchases: own.length > 0 };
+    }).filter(c => c.monthRows.length > 0 || !c.hasPurchases);
+  }, [computedCustomers, purchases, activeCycle, scheduleByPurchase, viewMonth]);
+
+  // Open on this month; if everything this month is paid, jump to the next month that still has dues.
+  useEffect(() => {
+    if (monthAutoPicked.current || purchases.length === 0) return;
+    monthAutoPicked.current = true;
+    const current = monthKey(new Date());
+    const unpaid = (Object.values(scheduleByPurchase) as ScheduleRow[][]).flat().filter(r => !r.paid);
+    if (unpaid.some(r => monthKey(r.due) === current) || unpaid.some(r => monthKey(r.due) < current)) return;
+    const later = unpaid.map(r => monthKey(r.due)).filter(k => k > current).sort()[0];
+    if (later) setViewMonth(later);
+  }, [scheduleByPurchase, purchases.length]);
+
+  // Tick / untick one installment month. Ticking logs a payment; unticking removes the one it logged.
+  const toggleInstallment = async (p: Purchase, row: ScheduleRow) => {
+    const key = `${p.id}:${row.index}`;
+    if (togglingKey) return;
+    setTogglingKey(key);
+    setOptimistic(o => ({ ...o, [key]: !row.paid }));
+    try {
+      const n = Math.max(1, p.installmentMonths || 1);
+      const map = paidMap(p.paidMonths, Math.min(n, p.installmentsPaid || 0));
+      if (row.paid) {
+        const pid = map[row.index];
+        if (pid && pid !== "legacy" && payments.some(py => py.id === pid)) await onDeletePayment(pid);
+        delete map[row.index];
+      } else {
+        const pay = await onAddPayment({
+          customerId: p.customerId,
+          paymentDate: todayStr(),
+          amountPaid: row.amount,
+          paymentMethod: p.remarks || "Bank Transfer",
+          notes: n > 1 ? `${p.itemName} · month ${row.index + 1} of ${n}` : p.itemName
+        });
+        map[row.index] = pay?.id || "legacy";
+      }
+      await onEditPurchase(p.id, { paidMonths: map, installmentsPaid: Object.keys(map).length });
+    } catch {
+      notify("Could not update this month. Check your connection and try again.", "error");
+    } finally {
+      setTogglingKey(null);
+      setOptimistic(o => { const n = { ...o }; delete n[key]; return n; });
+    }
+  };
+
   // Apply search query and status filtering
   const filteredCustomers = useMemo(() => {
-    return computedCustomers.filter(c => {
+    return monthCustomers.filter(c => {
       const matchesSearch = c.fullName.toLowerCase().includes(searchQuery.toLowerCase()) || 
         c.contactNumber.includes(searchQuery) || 
         c.notes.toLowerCase().includes(searchQuery.toLowerCase());
       
-      const matchesStatus = statusFilter === "All" || c.status === statusFilter;
+      const matchesStatus = statusFilter === "All" || c.monthStatus === statusFilter;
       return matchesSearch && matchesStatus;
     });
-  }, [computedCustomers, searchQuery, statusFilter]);
+  }, [monthCustomers, searchQuery, statusFilter]);
 
   // Selected customer profile data
   const selectedCustomerInfo = useMemo(() => {
@@ -351,7 +427,7 @@ export default function SPayLater({
         itemName: purchaseModal.itemName,
         description: purchaseModal.description,
         quantity: purchaseModal.quantity,
-        originalCost: purchaseModal.originalCost,
+        originalCost: purchaseModal.originalCost || purchaseModal.totalAmount,
         totalAmount: purchaseModal.totalAmount,
         dueDate: purchaseModal.dueDate,
         installmentMonths: purchaseModal.installmentMonths,
@@ -363,7 +439,7 @@ export default function SPayLater({
       } else {
         await onAddPurchase(payload);
       }
-      setPurchaseModal({ open: false, itemName: "", description: "", quantity: 1, originalCost: 0, totalAmount: 0, dueDate: defaultDueDate(), installmentMonths: 1, remarks: "" });
+      setPurchaseModal({ open: false, itemName: "", description: "", quantity: 1, originalCost: 0, totalAmount: 0, dueDate: defaultDueDate(new Date(), Number(settings.defaultBillingDate)), installmentMonths: 1, remarks: "Bank Transfer" });
     } catch (err) {
       notify("Error saving purchase", "error");
     } finally {
@@ -450,7 +526,7 @@ export default function SPayLater({
   // Android browsers and when the user has enabled dark mode.
   const invoiceRef = useRef<HTMLDivElement>(null);
   const [isSavingImage, setIsSavingImage] = useState(false);
-  const handleSaveAsImage = async () => {
+  const handleSaveAsImage = async (mode: "save" | "share" = "save") => {
     const invoice = selectedCustomerInfo;
     if (!invoice || isSavingImage) return;
     setIsSavingImage(true);
@@ -540,7 +616,7 @@ export default function SPayLater({
       section("Items to pay");
       const items = invoice.purchases.map(p => ({
         title: p.itemName,
-        detail: "Qty " + p.quantity,
+        detail: "",
         amount: p.totalAmount
       }));
       if (invoice.carriedOverBalance > 0) {
@@ -565,10 +641,6 @@ export default function SPayLater({
         y += 30;
       }
       y += 20;
-      for (const row of wrap("Payments are deducted from the total due. The unpaid balance is the amount remaining; item amounts show original charges.", '19px "Spectral", serif', usable)) {
-        textLine(row, pad, y + 23, '19px "Spectral", serif', muted);
-        y += 29;
-      }
 
       const canvas = document.createElement("canvas");
       const scale = Math.min(2, Math.max(1, 3200 / Math.max(y + pad, width)));
@@ -584,6 +656,15 @@ export default function SPayLater({
       if (!blob || blob.size === 0) throw new Error("The statement PNG could not be generated.");
 
       const filename = "SOA-" + invoice.fullName.replace(/[^a-z0-9_-]+/gi, "-") + "-" + new Date().toISOString().slice(0, 10) + ".png";
+      if (mode === "share") {
+        const file = new File([blob], filename, { type: "image/png" });
+        if (navigator.canShare?.({ files: [file] })) {
+          try { await navigator.share({ files: [file], title: "SOA - " + invoice.fullName }); }
+          catch (e: any) { if (e?.name !== "AbortError") throw e; }
+          return;
+        }
+        notify("Sharing isn't supported on this device, so the image was saved instead.", "info");
+      }
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
@@ -594,7 +675,7 @@ export default function SPayLater({
       setTimeout(() => URL.revokeObjectURL(url), 30000);
     } catch (error) {
       console.error("Statement image export failed:", error);
-      notify("Could not save the statement image. Please try again or use Print Statement.", "error");
+      notify("Could not create the SOA image. Please try again.", "error");
     } finally {
       setIsSavingImage(false);
     }
@@ -610,13 +691,22 @@ export default function SPayLater({
             {/* Action Bar */}
             <div className="flex items-center justify-between">
               <h3 className="font-semibold text-slate-800 text-sm">Customers ({filteredCustomers.length})</h3>
+              <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setSummaryOpen(true)}
+                className="ios-btn-tinted px-3 h-9 text-[13px] font-semibold whitespace-nowrap"
+              >
+                Summary
+              </button>
               <button
                 onClick={() => setCustomerModal({ open: true, fullName: "", contactNumber: "", messengerLink: "", notes: "", carriedOverBalance: 0 })}
-                className="p-1.5 text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition"
+                className="ios-btn-filled w-9 h-9 inline-flex items-center justify-center"
                 title="Add New Customer"
               >
                 <Plus className="w-4 h-4" />
               </button>
+              </div>
             </div>
 
             {/* Search Input */}
@@ -632,16 +722,18 @@ export default function SPayLater({
             </div>
 
             {/* Status Tabs Filters */}
-            <div className="flex border-b border-slate-100 text-[11px] font-medium text-slate-500 gap-1 pb-1 overflow-x-auto">
-              {["All", "Active", "Fully Paid", "Overdue"].map((status) => (
+            <div className="flex items-center justify-between">
+              <button type="button" onClick={() => setViewMonth(shiftMonth(viewMonth, -1))} className="ios-icon-btn" aria-label="Previous month"><ChevronLeft className="w-5 h-5" /></button>
+              <span className="text-[15px] font-semibold text-slate-900 dark:text-white">{monthLabel(viewMonth)}</span>
+              <button type="button" onClick={() => setViewMonth(shiftMonth(viewMonth, 1))} className="ios-icon-btn" aria-label="Next month"><ChevronRight className="w-5 h-5" /></button>
+            </div>
+
+            <div className="ios-segmented">
+              {["Active", "Overdue", "Fully Paid", "All"].map((status) => (
                 <button
                   key={status}
                   onClick={() => setStatusFilter(status)}
-                  className={`px-2.5 py-1 rounded-lg shrink-0 transition ${
-                    statusFilter === status
-                      ? "bg-brand-50 text-brand-600 font-semibold"
-                      : "hover:bg-slate-50 hover:text-slate-800"
-                  }`}
+                  className={statusFilter === status ? "on" : ""}
                 >
                   {status}
                 </button>
@@ -649,55 +741,25 @@ export default function SPayLater({
             </div>
 
             {/* Customers list container */}
-            <div className="space-y-2">
+            <div className="grid grid-cols-2 lg:grid-cols-1 gap-2">
               {filteredCustomers.length === 0 ? (
-                <div className="text-center py-12 text-xs text-slate-300">
-                  No customers found matching search filters.
+                <div className="col-span-2 lg:col-span-1 text-center py-12 text-sm text-slate-400">
+                  No record for this month
                 </div>
               ) : (
                 (showAllCustomers || searchQuery ? filteredCustomers : filteredCustomers.slice(0, CUSTOMER_PREVIEW_COUNT)).map((c) => (
-                  <div
+                  <button
+                    type="button"
                     key={c.id}
                     onClick={() => selectCustomer(c.id)}
-                    className={`p-3 rounded-xl border cursor-pointer transition flex items-center justify-between ${
-                      selectedCustomerId === c.id
-                        ? "bg-slate-900 border-slate-900 text-white shadow-sm"
-                        : "bg-white border-slate-100 hover:bg-slate-50/50"
-                    }`}
+                    className={`ios-cell text-left p-3 min-h-[68px] flex flex-col justify-between gap-1.5 ${selectedCustomerId === c.id ? "selected" : ""}`}
                   >
-                    <div className="space-y-1">
-                      <h4 className="font-semibold text-xs leading-none">
-                        {c.fullName}
-                      </h4>
-                      <p className={`text-[10px] ${selectedCustomerId === c.id ? "text-slate-300" : "text-slate-400"}`}>
-                        {c.contactNumber || "No contact"}
-                      </p>
-                      <div className="flex items-center gap-1.5 mt-1">
-                        <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded-full ${
-                          c.status === "Fully Paid"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : c.status === "Overdue"
-                            ? "bg-red-100 text-red-800"
-                            : "bg-orange-100 text-orange-800"
-                        }`}>
-                          {c.status}
-                        </span>
-                        {c.carriedOverBalance > 0 && (
-                          <span className="text-[9px] text-orange-500 font-medium">
-                            +{formatCurrency(c.carriedOverBalance)} carry-over
-                          </span>
-                        )}
-                      </div>
-                    </div>
-                    <div className="text-right">
-                      <span className="block text-xs font-bold">
-                        {formatCurrency(c.remainingBalance)}
-                      </span>
-                      <span className={`text-[9px] block mt-0.5 ${selectedCustomerId === c.id ? "text-slate-400" : "text-slate-400"}`}>
-                        Pending of {formatCurrency(c.totalPurchases)}
-                      </span>
-                    </div>
-                  </div>
+                    <span className="block text-[14px] font-semibold text-slate-900 dark:text-white truncate w-full">{c.fullName}</span>
+                    <span className="flex items-baseline justify-between gap-2 w-full text-[13px] font-semibold tabular-nums">
+                      <span className="ios-green">{formatCurrency(c.monthPaid)}</span>
+                      <span className="ios-red">{formatCurrency(c.monthUnpaid)}</span>
+                    </span>
+                  </button>
                 ))
               )}
             </div>
@@ -711,25 +773,6 @@ export default function SPayLater({
             )}
           </div>
 
-          {/* Mini Totals Summary Card */}
-          <div className="bg-slate-50 rounded-2xl p-4 border border-slate-200">
-            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Cycle Summary Metrics</h4>
-            <div className="space-y-1.5 text-xs">
-              <div className="flex justify-between text-slate-600">
-                <span>Total Receivables:</span>
-                <span className="font-semibold text-slate-900">{formatCurrency(activeTotals.totalPurchases)}</span>
-              </div>
-              <div className="flex justify-between text-slate-600">
-                <span>Total Collected:</span>
-                <span className="font-semibold text-emerald-600">{formatCurrency(activeTotals.totalPaid)}</span>
-              </div>
-              <div className="h-px bg-slate-200 my-1.5" />
-              <div className="flex justify-between text-sm font-bold text-slate-900">
-                <span>Total Outstanding:</span>
-                <span className="text-orange-600">{formatCurrency(activeTotals.totalOutstanding)}</span>
-              </div>
-            </div>
-          </div>
         </div>
 
         {/* Right Side: Detailed Profile & Purchases / Payments lists */}
@@ -749,8 +792,8 @@ export default function SPayLater({
             <div className="space-y-6">
               {/* Profile Card Summary Header */}
               <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm">
-                <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-50 pb-4">
-                  <div>
+                <div className="flex items-start justify-between gap-3 border-b border-slate-50 pb-4">
+                  <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <h3 className="text-lg font-bold text-slate-900">{selectedCustomerInfo.fullName}</h3>
                       <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${
@@ -785,7 +828,15 @@ export default function SPayLater({
                     </div>
                   </div>
 
-                  <div className="flex gap-2">
+                  <div className="flex gap-1.5 shrink-0">
+                    <button
+                      onClick={() => setInvoiceModalOpen(true)}
+                      className="ios-icon-btn"
+                      title="Invoice/SOA"
+                      aria-label="Invoice/SOA"
+                    >
+                      <FileText className="w-[18px] h-[18px]" />
+                    </button>
                     <button
                       onClick={() => setCustomerModal({
                         open: true,
@@ -796,24 +847,17 @@ export default function SPayLater({
                         notes: selectedCustomerInfo.notes,
                         carriedOverBalance: selectedCustomerInfo.carriedOverBalance
                       })}
-                      className="inline-flex items-center justify-center p-2 text-slate-600 bg-slate-50 hover:bg-slate-100 rounded-xl transition border border-slate-200"
+                      className="ios-icon-btn"
                       title="Edit Customer Profile"
                     >
-                      <Edit className="w-4 h-4" />
+                      <Edit className="w-[18px] h-[18px]" />
                     </button>
                     <button
                       onClick={() => handleDeleteCustomerClick(selectedCustomerInfo.id, selectedCustomerInfo.fullName)}
-                      className="inline-flex items-center justify-center p-2 text-red-600 bg-red-50 hover:bg-red-100 rounded-xl transition border border-red-100"
+                      className="ios-icon-btn danger"
                       title="Delete Customer"
                     >
                       <Trash2 className="w-4 h-4" />
-                    </button>
-                    <button
-                      onClick={() => setInvoiceModalOpen(true)}
-                      className="inline-flex items-center justify-center px-3.5 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl shadow-sm transition"
-                    >
-                      <FileText className="w-3.5 h-3.5 mr-1.5" />
-                      Invoice/SOA
                     </button>
                   </div>
                 </div>
@@ -845,7 +889,7 @@ export default function SPayLater({
               {/* Purchase History Panel */}
               <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-50 pb-2">
-                  <h4 className="font-semibold text-sm text-slate-800">Purchase History ({selectedCustomerInfo.purchases.length})</h4>
+                  <h4 className="font-semibold text-sm text-slate-800">Transactions this month ({selectedCustomerInfo.purchases.length})</h4>
                   <button
                     onClick={() => setPurchaseModal({
                       open: true,
@@ -854,9 +898,9 @@ export default function SPayLater({
                       quantity: 1,
                       originalCost: 0,
                       totalAmount: 0,
-                      dueDate: defaultDueDate(),
+                      dueDate: defaultDueDate(new Date(), Number(settings.defaultBillingDate)),
                       installmentMonths: 1,
-                      remarks: ""
+                      remarks: "Bank Transfer"
                     })}
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-lg transition"
                   >
@@ -875,165 +919,54 @@ export default function SPayLater({
                   </div>
                 )}
 
-                <div className="overflow-x-auto">
-                  {selectedCustomerInfo.purchases.length === 0 ? (
-                    <div className="text-center py-6 text-xs text-slate-300">
-                      No active purchases added yet. Click &quot;Add Purchase&quot; to log items.
-                    </div>
-                  ) : (
-                    <>
-                    {/* Phones: stacked cards. */}
-                    <ul className="md:hidden divide-y divide-slate-100 dark:divide-slate-800">
-                      {selectedCustomerInfo.purchases.map((p) => {
-                        const due = dueStatus(nextDueDate(p), selectedCustomerInfo.remainingBalance > 0);
-                        return (
-                          <li key={p.id} className="py-3 flex gap-3">
-                            <div className="flex-1 min-w-0 space-y-1">
-                              <div className="flex items-baseline justify-between gap-3">
-                                <span className="font-bold text-base text-slate-900 dark:text-slate-50 truncate">{p.itemName}</span>
-                                <span className="font-bold text-base text-slate-900 dark:text-slate-50 shrink-0">{formatCurrency(p.totalAmount)}</span>
-                              </div>
-                              {p.description && <p className="text-sm text-slate-600 dark:text-slate-300">{p.description}</p>}
-                              <p className="text-sm text-slate-500 dark:text-slate-400">
-                                Bought {shortDate(p.purchaseDate)}{p.quantity > 1 && ` · ${formatCurrency(p.originalCost)} × ${p.quantity}`}
-                              </p>
-                              {p.installmentMonths > 1 && (
-                                <p className="text-sm text-slate-600 dark:text-slate-300">
-                                  {formatCurrency(p.totalAmount / p.installmentMonths)}/mo × {p.installmentMonths}
-                                  {p.dueDate && <> · last due {shortDate(addDueMonths(p.dueDate, p.installmentMonths - 1))}</>}
-                                </p>
-                              )}
-                              {due && <p className={`text-sm flex items-center gap-1 ${due.cls}`}><Calendar className="w-3.5 h-3.5" /> {isInstallment(p) && monthsPaid(p) > 0 ? "Next: " : ""}{due.text}</p>}
-                              {isInstallment(p) && (
-                                <div className="pt-1 space-y-1.5">
-                                  <div className="flex items-center justify-between gap-2 text-sm">
-                                    <span className={monthsPaid(p) >= p.installmentMonths ? "font-bold text-emerald-700 dark:text-emerald-400" : "text-slate-700 dark:text-slate-200"}>
-                                      {monthsPaid(p) >= p.installmentMonths ? `All ${p.installmentMonths} months paid` : `${monthsPaid(p)} of ${p.installmentMonths} months paid`}
-                                    </span>
-                                    <button
-                                      onClick={() => setInstallmentEdit({ purchase: p, paid: monthsPaid(p), recordPayment: true, method: "GCash" })}
-                                      className="px-2.5 py-1.5 text-sm font-semibold text-brand-600 dark:text-brand-300 border border-slate-200 dark:border-slate-700"
-                                    >
-                                      Update
-                                    </button>
-                                  </div>
-                                  <div className="h-1.5 w-full bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
-                                    <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${(monthsPaid(p) / p.installmentMonths) * 100}%` }} />
-                                  </div>
-                                </div>
-                              )}
-                              {p.remarks && <p className="text-sm text-brand-600 dark:text-brand-300 italic">{p.remarks}</p>}
-                            </div>
-                            <div className="flex flex-col gap-1 shrink-0">
-                              <button onClick={() => openEditPurchase(p)} aria-label={`Edit ${p.itemName}`} className="p-2 text-slate-600 dark:text-slate-300 border border-slate-200 dark:border-slate-700">
-                                <Edit className="w-4 h-4" />
-                              </button>
-                              <button onClick={() => handleDeletePurchaseClick(p.id)} aria-label={`Delete ${p.itemName}`} className="p-2 text-red-600 dark:text-red-400 border border-slate-200 dark:border-slate-700">
-                                <Trash2 className="w-4 h-4" />
-                              </button>
+                {(() => {
+                  const rows = monthCustomers.find(c => c.id === selectedCustomerInfo.id)?.monthRows || [];
+                  if (rows.length === 0) return <div className="text-center py-6 text-sm text-slate-400">No record for this month</div>;
+                  return (
+                    <ul className="divide-y divide-slate-100 dark:divide-white/10">
+                      {rows.map(({ purchase: p, row }) => {
+                        const n = Math.max(1, p.installmentMonths || 1);
+                        const overdue = !shownPaid(p, row) && row.due < todayStr();
+                                                return (
+                          <li key={`${p.id}-${row.index}`} className="py-3 flex items-center gap-3">
+                            <button
+                              type="button"
+                              onClick={() => toggleInstallment(p, row)}
+                              disabled={!!togglingKey}
+                              aria-label={shownPaid(p, row) ? "Mark as unpaid" : "Mark as paid"}
+                              className={`ios-check ${shownPaid(p, row) ? "on" : ""}`}
+                            >
+                              {shownPaid(p, row) && <CheckCircle className="w-[26px] h-[26px]" />}
+                            </button>
+                            <button type="button" onClick={() => setScheduleFor(p.id)} className="flex-1 min-w-0 text-left">
+                              <span className="block text-[15px] font-semibold text-slate-900 dark:text-white truncate">{p.itemName}</span>
+                              <span className={`block text-[13px] ${overdue ? "ios-red" : "text-slate-500 dark:text-slate-400"}`}>
+                                {n > 1 ? `Month ${row.index + 1} of ${n} · ` : ""}Due {shortDate(row.due)}
+                              </span>
+                            </button>
+                            <span className={`text-[15px] font-semibold tabular-nums ${shownPaid(p, row) ? "ios-green" : "text-slate-900 dark:text-white"}`}>{formatCurrency(row.amount)}</span>
+                            <div className="flex gap-1 shrink-0">
+                              <button onClick={() => openEditPurchase(p)} aria-label={`Edit ${p.itemName}`} className="ios-icon-btn plain"><Edit className="w-4 h-4" /></button>
+                              <button onClick={() => handleDeletePurchaseClick(p.id)} aria-label={`Delete ${p.itemName}`} className="ios-icon-btn danger"><Trash2 className="w-4 h-4" /></button>
                             </div>
                           </li>
                         );
                       })}
                     </ul>
-                    <table className="hidden md:table w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="border-b border-slate-100 text-slate-400 font-medium">
-                          <th className="pb-2">Item Details</th>
-                          <th className="pb-2">Purchase Date</th>
-                          <th className="pb-2 text-right">Cost</th>
-                          <th className="pb-2 text-right">Total Amount</th>
-                          <th className="pb-2 text-right">Actions</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-slate-50">
-                        {selectedCustomerInfo.purchases.map((p) => (
-                          <tr key={p.id} className="hover:bg-slate-50/30">
-                            <td className="py-2.5">
-                              <span className="font-bold text-slate-800 block">{p.itemName}</span>
-                              {p.description && <span className="text-[10px] text-slate-400 block">{p.description}</span>}
-                              {p.remarks && <span className="text-[10px] text-brand-500 italic block">*{p.remarks}</span>}
-                            </td>
-                            <td className="py-2.5 text-slate-500">
-                              {p.purchaseDate}
-                              {(() => {
-                                const due = dueStatus(nextDueDate(p), selectedCustomerInfo.remainingBalance > 0);
-                                return due && (
-                                  <span className={`text-[11px] mt-0.5 flex items-center gap-1 ${due.cls}`}>
-                                    <Calendar className="w-3 h-3" /> {due.text}
-                                  </span>
-                                );
-                              })()}
-                            </td>
-                            <td className="py-2.5 text-right text-slate-500">
-                              {formatCurrency(p.originalCost)} {p.quantity > 1 && `x${p.quantity}`}
-                            </td>
-                            <td className="py-2.5 text-right font-semibold text-slate-800">
-                              {formatCurrency(p.totalAmount)}
-                              {p.installmentMonths > 1 && (
-                                <span className="text-[10px] text-slate-500 block font-normal">
-                                  {formatCurrency(p.totalAmount / p.installmentMonths)}/mo × {p.installmentMonths}
-                                  {p.dueDate && <> · last due {addDueMonths(p.dueDate, p.installmentMonths - 1)}</>}
-                                </span>
-                              )}
-                              {isInstallment(p) && (
-                                <button
-                                  onClick={() => setInstallmentEdit({ purchase: p, paid: monthsPaid(p), recordPayment: true, method: "GCash" })}
-                                  className="mt-1 text-[11px] font-semibold text-brand-600 dark:text-brand-300 underline"
-                                >
-                                  {monthsPaid(p)} of {p.installmentMonths} paid · Update
-                                </button>
-                              )}
-                            </td>
-                            <td className="py-2.5 text-right">
-                              <div className="inline-flex gap-1.5">
-                                <button
-                                  onClick={() => openEditPurchase(p)}
-                                  aria-label={`Edit ${p.itemName}`}
-                                  className="p-1 text-slate-500 hover:text-slate-900 hover:bg-slate-100 rounded"
-                                >
-                                  <Edit className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  onClick={() => handleDeletePurchaseClick(p.id)}
-                                  aria-label={`Delete ${p.itemName}`}
-                                  className="p-1 text-red-500 hover:text-red-700 hover:bg-red-50 rounded"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                    </>
-                  )}
-                </div>
+                  );
+                })()}
               </div>
 
               {/* Payment History Panel */}
               <div className="bg-white p-5 rounded-2xl border border-slate-100 shadow-sm space-y-4">
                 <div className="flex items-center justify-between border-b border-slate-50 pb-2">
                   <h4 className="font-semibold text-sm text-slate-800">Payment Logs ({selectedCustomerInfo.payments.length})</h4>
-                  <button
-                    onClick={() => setPaymentModal({
-                      open: true,
-                      paymentDate: toLocalDateStr(new Date()),
-                      amountPaid: 0,
-                      paymentMethod: "GCash",
-                      notes: ""
-                    })}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-semibold text-white bg-emerald-600 hover:bg-emerald-700 rounded-lg transition"
-                  >
-                    <Plus className="w-3 h-3" /> Record Payment
-                  </button>
                 </div>
 
                 <div className="overflow-x-auto">
                   {selectedCustomerInfo.payments.length === 0 ? (
                     <div className="text-center py-6 text-xs text-slate-300">
-                      No payments recorded yet. Click &quot;Record Payment&quot; to log collections.
+                      No payments recorded yet.
                     </div>
                   ) : (
                     <>
@@ -1206,10 +1139,33 @@ export default function SPayLater({
         </div>
       )}
 
+      {summaryOpen && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setSummaryOpen(false)}>
+          <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
+            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Cycle Summary Metrics</h4>
+            <div className="space-y-1.5 text-xs">
+              <div className="flex justify-between text-slate-600">
+                <span>Total Receivables:</span>
+                <span className="font-semibold text-slate-900">{formatCurrency(activeTotals.totalPurchases)}</span>
+              </div>
+              <div className="flex justify-between text-slate-600">
+                <span>Total Collected:</span>
+                <span className="font-semibold text-emerald-600">{formatCurrency(activeTotals.totalPaid)}</span>
+              </div>
+              <div className="h-px bg-slate-200 my-1.5" />
+              <div className="flex justify-between text-sm font-bold text-slate-900">
+                <span>Total Outstanding:</span>
+                <span className="text-orange-600">{formatCurrency(activeTotals.totalOutstanding)}</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* 2. Purchase Add/Edit Modal */}
       {purchaseModal.open && (
-        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
-          <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-xl animate-in fade-in zoom-in">
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={async () => { if (await confirmDialog("Discard this purchase?", "Discard", "Continue")) setPurchaseModal({ ...purchaseModal, open: false }); }}>
+          <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden shadow-xl animate-in fade-in zoom-in" onClick={(e) => e.stopPropagation()}>
             <div className="p-5 border-b border-slate-100 flex items-center justify-between">
               <h4 className="font-bold text-slate-900">
                 {purchaseModal.editId ? "Edit Purchase Record" : "Add Purchase Item"}
@@ -1232,60 +1188,27 @@ export default function SPayLater({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-600 mb-1">Short Description</label>
-                <input
-                  type="text"
-                  value={purchaseModal.description}
-                  onChange={(e) => setPurchaseModal({ ...purchaseModal, description: e.target.value })}
-                  placeholder="e.g. Xiaomi Smart 3.5L"
-                  className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Quantity</label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={purchaseModal.quantity}
-                    onChange={(e) => setPurchaseModal({ ...purchaseModal, quantity: Number(e.target.value) })}
-                    className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50"
-                  />
-                </div>
-                <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Installment Months</label>
                   <input
                     type="number"
                     min={1}
                     required
-                    value={purchaseModal.installmentMonths}
+                    value={purchaseModal.installmentMonths || ""}
                     onChange={(e) => setPurchaseModal({ ...purchaseModal, installmentMonths: Number(e.target.value) })}
                     className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50"
                   />
-                </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Original Cost (PHP)</label>
-                  <input
-                    type="number"
-                    min={0}
-                    required
-                    value={purchaseModal.originalCost}
-                    onChange={(e) => setPurchaseModal({ ...purchaseModal, originalCost: Number(e.target.value) })}
-                    className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50"
-                  />
-                </div>
+              <div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Total Due Amount (PHP) *</label>
                   <input
                     type="number"
                     min={1}
                     required
-                    value={purchaseModal.totalAmount}
+                    value={purchaseModal.totalAmount || ""}
+                    inputMode="decimal"
+                    placeholder="0.00"
                     onChange={(e) => setPurchaseModal({ ...purchaseModal, totalAmount: Number(e.target.value) })}
                     className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50"
                   />
@@ -1310,28 +1233,24 @@ export default function SPayLater({
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Remarks / Note</label>
-                  <input
-                    type="text"
-                    value={purchaseModal.remarks}
+                  <select
+                    value={purchaseModal.remarks || "Bank Transfer"}
                     onChange={(e) => setPurchaseModal({ ...purchaseModal, remarks: e.target.value })}
-                    placeholder="e.g. GCash payments only"
                     className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50"
-                  />
+                  >
+                    {!["Bank Transfer", "Cash", "Cash Advance", ""].includes(purchaseModal.remarks) && <option value={purchaseModal.remarks}>{purchaseModal.remarks}</option>}
+                    <option value="Bank Transfer">Bank Transfer</option>
+                    <option value="Cash">Cash</option>
+                    <option value="Cash Advance">Cash Advance</option>
+                  </select>
                 </div>
               </div>
 
               <div className="flex gap-2 pt-2">
                 <button
-                  type="button"
-                  onClick={() => setPurchaseModal({ ...purchaseModal, open: false })}
-                  className="flex-1 py-2 text-xs font-semibold text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-xl transition"
-                >
-                  Cancel
-                </button>
-                <button
                   type="submit"
                   disabled={isLoading}
-                  className="flex-1 py-2 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 rounded-xl transition disabled:opacity-50"
+                  className="ios-btn-filled flex-1 h-12 text-[15px] font-semibold disabled:opacity-50"
                 >
                   {isLoading ? "Saving..." : "Log Purchase"}
                 </button>
@@ -1342,73 +1261,28 @@ export default function SPayLater({
       )}
 
       {/* Installment progress */}
-      {installmentEdit && (() => {
-        const { purchase, paid } = installmentEdit;
-        const before = monthsPaid(purchase);
-        const monthly = purchase.totalAmount / purchase.installmentMonths;
-        const newlyPaid = paid - before;
-        const setPaid = (n: number) => setInstallmentEdit({ ...installmentEdit, paid: Math.max(0, Math.min(purchase.installmentMonths, n)) });
+      {scheduleFor && (() => {
+        const p = purchases.find(x => x.id === scheduleFor);
+        if (!p) return null;
+        const rows = scheduleByPurchase[p.id] || purchaseSchedule(p);
         return (
-          <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setInstallmentEdit(null)}>
-            <div className="bg-white dark:bg-slate-850 w-full max-w-sm p-5 space-y-5" onClick={(e) => e.stopPropagation()}>
-              <div className="flex items-start justify-between gap-3">
-                <div>
-                  <h4 className="text-lg font-bold text-slate-900 dark:text-slate-50">{purchase.itemName}</h4>
-                  <p className="text-sm text-slate-600 dark:text-slate-300">{formatCurrency(monthly)}/mo × {purchase.installmentMonths} months</p>
-                </div>
-                <button onClick={() => setInstallmentEdit(null)} aria-label="Close" className="p-1 text-slate-500"><X className="w-5 h-5" /></button>
+          <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setScheduleFor(null)}>
+            <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-sm p-5 space-y-3" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between">
+                <h4 className="text-[17px] font-semibold text-slate-900 dark:text-white truncate">{p.itemName}</h4>
+                <button type="button" onClick={() => setScheduleFor(null)} className="ios-icon-btn plain" aria-label="Close"><X className="w-5 h-5" /></button>
               </div>
-
-              <div>
-                <span className="block text-sm font-semibold text-slate-700 dark:text-slate-200 mb-2">Months paid</span>
-                <div className="flex items-center gap-3">
-                  <button type="button" onClick={() => setPaid(paid - 1)} aria-label="One less month" className="w-12 h-12 text-2xl font-bold border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100">−</button>
-                  <span className="flex-1 text-center text-2xl font-black text-slate-900 dark:text-slate-50">{paid} <span className="text-base font-semibold text-slate-500">of {purchase.installmentMonths}</span></span>
-                  <button type="button" onClick={() => setPaid(paid + 1)} aria-label="One more month" className="w-12 h-12 text-2xl font-bold border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100">+</button>
-                </div>
-                {purchase.dueDate && paid < purchase.installmentMonths && (
-                  <p className="mt-2 text-sm text-slate-600 dark:text-slate-300">Next due: {shortDate(addDueMonths(purchase.dueDate, paid))}</p>
-                )}
-              </div>
-
-              {newlyPaid > 0 && (
-                <div className="space-y-3 p-3 bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-700">
-                  <label className="flex items-start gap-2.5 text-sm text-slate-800 dark:text-slate-100">
-                    <input
-                      type="checkbox"
-                      checked={installmentEdit.recordPayment}
-                      onChange={(e) => setInstallmentEdit({ ...installmentEdit, recordPayment: e.target.checked })}
-                      className="mt-0.5 w-5 h-5 accent-brand-600"
-                    />
-                    <span>Also record a <strong>{formatCurrency(Math.round(monthly * newlyPaid * 100) / 100)}</strong> payment for {newlyPaid} month{newlyPaid > 1 ? "s" : ""}. Untick if you already logged it.</span>
-                  </label>
-                  {installmentEdit.recordPayment && (
-                    <select
-                      value={installmentEdit.method}
-                      onChange={(e) => setInstallmentEdit({ ...installmentEdit, method: e.target.value })}
-                      aria-label="Payment method"
-                      className="w-full p-2.5 border border-slate-200 dark:border-slate-700"
-                    >
-                      {["GCash", "Cash", "Maya", "Bank Transfer", "Other"].map(m => <option key={m} value={m}>{m}</option>)}
-                    </select>
-                  )}
-                </div>
-              )}
-              {newlyPaid < 0 && (
-                <p className="text-sm text-amber-700 dark:text-amber-300">This only changes the count. Delete the matching entry in Payment Logs if a payment was logged by mistake.</p>
-              )}
-
-              <div className="grid grid-cols-2 gap-2.5">
-                <button type="button" onClick={() => setInstallmentEdit(null)} className="py-3 text-sm font-bold border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100">Cancel</button>
-                <button
-                  type="button"
-                  onClick={handleSaveInstallments}
-                  disabled={isLoading || newlyPaid === 0}
-                  className="py-3 text-sm font-bold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50"
-                >
-                  {isLoading ? "Saving..." : "Save"}
-                </button>
-              </div>
+              <ul className="divide-y divide-slate-100 dark:divide-white/10 max-h-[60dvh] overflow-y-auto">
+                {rows.map(row => (
+                  <li key={row.index} className="py-2.5 flex items-center gap-3">
+                    <button type="button" onClick={() => toggleInstallment(p, row)} disabled={!!togglingKey} aria-label={shownPaid(p, row) ? "Mark as unpaid" : "Mark as paid"} className={`ios-check ${shownPaid(p, row) ? "on" : ""}`}>
+                      {shownPaid(p, row) && <CheckCircle className="w-[26px] h-[26px]" />}
+                    </button>
+                    <span className="flex-1 text-[15px] text-slate-900 dark:text-white">{monthLabel(monthKey(row.due))}</span>
+                    <span className={`text-[15px] font-semibold tabular-nums ${shownPaid(p, row) ? "ios-green" : row.due < todayStr() ? "ios-red" : "text-slate-900 dark:text-white"}`}>{formatCurrency(row.amount)}</span>
+                  </li>
+                ))}
+              </ul>
             </div>
           </div>
         );
@@ -1537,7 +1411,6 @@ export default function SPayLater({
 
       {/* Month archive remains available outside the simplified invoice. */}
       <div className="flex justify-end">
-        <button type="button" onClick={() => setCompleteCycleConfirmOpen(true)} className="text-xs text-slate-500 underline underline-offset-4 hover:text-brand-600">Archive completed billing cycle</button>
       </div>
 
       {/* 5. Invoices & Statements Generator Modal Overlay */}
@@ -1551,75 +1424,46 @@ export default function SPayLater({
             className="bg-white dark:bg-slate-900 rounded-xl w-full max-w-2xl flex flex-col max-h-[90vh] overflow-hidden shadow-2xl animate-in fade-in-50 zoom-in-95 print:block print:shadow-none print:rounded-none print:w-full print:max-h-none print:overflow-visible"
           >
             {/* Header: Hide when printing - actions (Print/Save as Image/Close) live in the footer below, not duplicated here */}
-            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center print:hidden shrink-0 bg-white dark:bg-slate-900">
-              <h4 className="font-bold text-slate-900 dark:text-white flex items-center gap-2 text-sm">
-                <Printer className="w-4 h-4 text-slate-500" />
-                Statement Of Account / Invoice
-              </h4>
+            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2 print:hidden shrink-0">
+              <h4 className="font-semibold text-[17px] text-slate-900 dark:text-white">SOA</h4>
+              <div className="flex items-center gap-2">
+                <button type="button" onClick={() => handleSaveAsImage("share")} disabled={isSavingImage} aria-label="Share SOA" className="ios-icon-btn"><Share className="w-4 h-4" /></button>
+                <button type="button" onClick={() => handleSaveAsImage("save")} disabled={isSavingImage} aria-label="Save as image" className="ios-icon-btn"><Download className="w-4 h-4" /></button>
+                <button type="button" onClick={() => setInvoiceModalOpen(false)} aria-label="Close" className="ios-icon-btn"><X className="w-4 h-4" /></button>
+              </div>
             </div>
 
             {/* Print Friendly Canvas Sheet - Scrollable area inside the modal */}
-            <div ref={invoiceRef} data-statement-content className="p-5 md:p-7 space-y-5 text-slate-800 bg-white overflow-y-auto flex-1 print:p-0 print:overflow-visible">
-              <div className="border-b border-slate-200 pb-4">
-                <h2 className="text-xl font-bold text-slate-900">{selectedCustomerInfo.fullName}</h2>
-                <p className="text-xs text-slate-500 mt-1">Generated {new Date().toLocaleDateString("en-PH")} · {activeCycle}</p>
+            <div ref={invoiceRef} data-statement-content className="soa-sheet p-5 md:p-7 space-y-5 overflow-y-auto flex-1 print:p-0 print:overflow-visible">
+              <div className="soa-rule pb-4">
+                <h2 className="text-xl font-bold">{selectedCustomerInfo.fullName}</h2>
+                <p className="soa-muted text-[13px] mt-1">Generated {new Date().toLocaleDateString("en-PH")} · {activeCycle}</p>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-100">
-                  <p className="text-xs font-medium text-emerald-800">PAID</p>
-                  <p className="text-lg font-bold text-emerald-900 mt-1">{formatCurrency(selectedCustomerInfo.totalPaid)}</p>
+                <div className="soa-box soa-paid">
+                  <p className="text-[12px] font-semibold">PAID</p>
+                  <p className="text-lg font-bold mt-1">{formatCurrency(selectedCustomerInfo.totalPaid)}</p>
                 </div>
-                <div className="p-4 rounded-xl bg-slate-50 border border-slate-200">
-                  <p className="text-xs font-medium text-slate-700">UNPAID BALANCE</p>
-                  <p className="text-lg font-bold text-slate-900 mt-1">{formatCurrency(selectedCustomerInfo.remainingBalance)}</p>
+                <div className="soa-box">
+                  <p className="soa-muted text-[12px] font-semibold">UNPAID BALANCE</p>
+                  <p className="text-lg font-bold mt-1">{formatCurrency(selectedCustomerInfo.remainingBalance)}</p>
                 </div>
               </div>
-              <div className="space-y-2">
-                <h3 className="text-xs font-bold text-slate-700 uppercase tracking-wide">Items to pay</h3>
-                <div className="space-y-2">
-                  {selectedCustomerInfo.purchases.map(p => (
-                    <div key={p.id} className="flex items-start justify-between gap-3 border-b border-slate-100 py-2 text-xs">
-                      <div><strong className="text-slate-900">{p.itemName}</strong><span className="block text-slate-500">Qty {p.quantity}</span></div>
-                      <span className="font-semibold text-slate-900 whitespace-nowrap">{formatCurrency(p.totalAmount)}</span>
-                    </div>
-                  ))}
-                  {selectedCustomerInfo.carriedOverBalance > 0 && (
-                    <div className="flex justify-between gap-3 border-b border-slate-100 py-2 text-xs">
-                      <span>Previous balance</span><strong>{formatCurrency(selectedCustomerInfo.carriedOverBalance)}</strong>
-                    </div>
-                  )}
-                  {selectedCustomerInfo.purchases.length === 0 && !selectedCustomerInfo.carriedOverBalance && <p className="text-xs text-slate-500">No items for this cycle.</p>}
-                </div>
-                <p className="text-[11px] text-slate-500">Payments are deducted from the total due. The unpaid balance above is the amount remaining; item amounts show original charges.</p>
+              <div className="space-y-1">
+                <h3 className="soa-muted text-[12px] font-semibold uppercase tracking-wide">Items to pay</h3>
+                {selectedCustomerInfo.purchases.map(p => (
+                  <div key={p.id} className="soa-rule flex items-center justify-between gap-3 py-2.5 text-[15px]">
+                    <strong>{p.itemName}</strong>
+                    <span className="font-semibold whitespace-nowrap">{formatCurrency(p.totalAmount)}</span>
+                  </div>
+                ))}
+                {selectedCustomerInfo.carriedOverBalance > 0 && (
+                  <div className="soa-rule flex justify-between gap-3 py-2.5 text-[15px]">
+                    <span>Previous balance</span><strong>{formatCurrency(selectedCustomerInfo.carriedOverBalance)}</strong>
+                  </div>
+                )}
+                {selectedCustomerInfo.purchases.length === 0 && !selectedCustomerInfo.carriedOverBalance && <p className="soa-muted text-[13px]">No items for this cycle.</p>}
               </div>
-            </div>
-
-            {/* Bottom Actions Footer: Hidden when printing */}
-            <div className="p-4 bg-slate-50 dark:bg-slate-900 border-t border-slate-100 dark:border-slate-800 flex items-center justify-end gap-2.5 print:hidden shrink-0">
-              <button
-                type="button"
-                onClick={() => setInvoiceModalOpen(false)}
-                className="px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg transition shadow-xs"
-              >
-                Close / Dismiss
-              </button>
-              <button
-                type="button"
-                onClick={handleSaveAsImage}
-                disabled={isSavingImage}
-                className="inline-flex items-center justify-center px-4 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 bg-white dark:bg-slate-850 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 disabled:opacity-50 rounded-lg shadow-xs transition"
-              >
-                <Download className="w-3.5 h-3.5 mr-1.5" />
-                {isSavingImage ? "Saving..." : "Save as Image"}
-              </button>
-              <button
-                type="button"
-                onClick={handlePrint}
-                className="inline-flex items-center justify-center px-4 py-2 text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-lg shadow-xs transition"
-              >
-                <Printer className="w-3.5 h-3.5 mr-1.5" />
-                Print Statement
-              </button>
             </div>
           </div>
         </div>

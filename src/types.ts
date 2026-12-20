@@ -23,6 +23,8 @@ export interface Purchase {
   installmentMonths: number;
   // Months marked paid in the UI (stored via the purchase update route; the balance itself comes from payments).
   installmentsPaid?: number;
+  // installment index -> id of the payment logged when that month was ticked ("legacy" = from the old count)
+  paidMonths?: Record<string, string>;
   remarks: string;
   billingCycle: string;
 }
@@ -60,6 +62,11 @@ export interface Loan {
   notes: string;
   payments: LoanPayment[];
   createdAt: string;
+  // Set for loans created with the lending-solver terms.
+  termMonths?: number;
+  monthlyRate?: number;
+  method?: "flat" | "reducing";
+  paidMonths?: Record<string, string>;
 }
 
 export interface Archive {
@@ -80,6 +87,10 @@ export interface SystemSettings {
   defaultBillingDate: string;
   defaultDueDate: string;
   backupPreference: "manual" | "daily" | "disabled";
+  // month key "YYYY-MM" -> card payment due date (YYYY-MM-DD)
+  creditCardDueDates?: Record<string, string>;
+  monthlySalary?: number;
+  takeHomePay?: number;
 }
 
 export interface ActivityLog {
@@ -132,5 +143,6 @@ export interface CreditCardEntry {
   date: string;
   notes: string;
   createdAt: string;
+  paid?: boolean;
 }
 

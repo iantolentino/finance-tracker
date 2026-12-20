@@ -18,7 +18,13 @@ import {
   Eye,
   EyeOff,
   Sparkles,
-  User
+  User,
+  Sun,
+  Moon,
+  LogOut,
+  ChevronLeft,
+  ChevronRight,
+  Archive
 } from "lucide-react";
 import { SystemSettings, ActivityLog, BackupRecord } from "../types";
 import { api } from "../api";
@@ -34,6 +40,10 @@ interface SettingsProps {
   onUpdateDisplayName: (displayName: string) => Promise<any>;
   onRefreshBackups: () => Promise<any>;
   onRefreshLogs: () => Promise<any>;
+  onToggleTheme: () => void;
+  onLogout: () => void;
+  archivesView?: React.ReactNode;
+  reportsView?: React.ReactNode;
 }
 
 export default function Settings({
@@ -45,8 +55,13 @@ export default function Settings({
   onChangePassword,
   onUpdateDisplayName,
   onRefreshBackups,
-  onRefreshLogs
+  onRefreshLogs,
+  onToggleTheme,
+  onLogout,
+  archivesView,
+  reportsView
 }: SettingsProps) {
+  const [section, setSection] = useState<null | "profile" | "security" | "data" | "activity" | "archives" | "reports">(null);
 
   // Profile name edit state
   const [profileName, setProfileName] = useState(displayName);
@@ -76,6 +91,8 @@ export default function Settings({
   const [defaultBillingDate, setDefaultBillingDate] = useState(settings.defaultBillingDate);
   const [defaultDueDate, setDefaultDueDate] = useState(settings.defaultDueDate);
   const [backupPreference, setBackupPreference] = useState(settings.backupPreference);
+  const [monthlySalary, setMonthlySalary] = useState(settings.monthlySalary ? String(settings.monthlySalary) : "");
+  const [takeHomePay, setTakeHomePay] = useState(settings.takeHomePay ? String(settings.takeHomePay) : "");
 
   // Password change state
   const [oldPassword, setOldPassword] = useState("");
@@ -100,6 +117,8 @@ export default function Settings({
     setDefaultBillingDate(settings.defaultBillingDate);
     setDefaultDueDate(settings.defaultDueDate);
     setBackupPreference(settings.backupPreference);
+    setMonthlySalary(settings.monthlySalary ? String(settings.monthlySalary) : "");
+    setTakeHomePay(settings.takeHomePay ? String(settings.takeHomePay) : "");
   }, [settings]);
 
   // Handle Save general settings
@@ -112,7 +131,9 @@ export default function Settings({
         currency,
         defaultBillingDate,
         defaultDueDate,
-        backupPreference
+        backupPreference,
+        monthlySalary: Number(monthlySalary) || 0,
+        takeHomePay: Number(takeHomePay) || 0
       });
       notify("System configurations successfully saved!", "success");
     } catch (err) {
@@ -281,26 +302,67 @@ export default function Settings({
   };
 
   return (
-    <div className="space-y-6">
-      <nav aria-label="Settings sections" className="flex gap-2 overflow-x-auto pb-1">
-        {[["profile", "Profile & billing"], ["security", "Security"], ["data", "Data & backups"], ["activity", "Activity"]].map(([id, label]) => (
-          <a key={id} href={`#settings-${id}`} className="min-h-11 shrink-0 inline-flex items-center rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 text-xs font-semibold text-slate-700 dark:text-slate-200">{label}</a>
-        ))}
-      </nav>
-      {/* Header */}
-      <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm">
-        <h2 className="text-xl font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <SettingsIcon className="w-5 h-5 text-brand-500" />
-          System Settings &amp; Backups
-        </h2>
-        <p className="text-xs text-slate-500 dark:text-slate-400 mt-1">
-          Configure personal credentials, manage billing and due schedules, export reports, and control JSON database backups.
-        </p>
-      </div>
+    <div className="space-y-6 max-w-2xl mx-auto">
+      {section && (
+        <button type="button" onClick={() => setSection(null)} className="inline-flex items-center gap-1 text-[17px] font-medium" style={{ color: "var(--ios-tint)" }}>
+          <ChevronLeft className="w-5 h-5" /> System Settings
+        </button>
+      )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-        {/* Left Side: Forms */}
-        <div className="lg:col-span-2 space-y-6">
+      {!section && (
+        <>
+          <h2 className="text-[28px] font-bold tracking-tight text-slate-900 dark:text-white px-1">System Settings</h2>
+
+          <div className="ios-group bg-white dark:bg-slate-900 rounded-2xl overflow-hidden">
+        <button
+          type="button"
+          role="switch"
+          aria-checked={settings.theme === "dark"}
+          onClick={onToggleTheme}
+          className="ios-row w-full flex items-center justify-between gap-3 px-4 min-h-[52px] text-left"
+        >
+          <span className="flex items-center gap-3">
+            <span className={`ios-icon ${settings.theme === "dark" ? "bg-[#ff9f0a]" : "bg-[#5856d6]"}`}>
+              {settings.theme === "dark" ? <Sun className="w-4 h-4 text-white" /> : <Moon className="w-4 h-4 text-white" />}
+            </span>
+            <span className="text-[15px] font-medium text-slate-900 dark:text-white">{settings.theme === "dark" ? "Light Mode" : "Dark Mode"}</span>
+          </span>
+          <span className={`ios-switch ${settings.theme === "dark" ? "on" : ""}`}><span /></span>
+        </button>
+          </div>
+
+          <div className="ios-group bg-white dark:bg-slate-900 rounded-2xl overflow-hidden">
+            {([
+              ["profile", "Profile & billing", User, "bg-[#5856d6]"],
+              ["security", "Security", Lock, "bg-[#8e8e93]"],
+              ["data", "Data & backups", Database, "bg-[#0a84ff]"],
+              ["activity", "Activity", Activity, "bg-[#ff9f0a]"],
+              ["archives", "Monthly Archives", Archive, "bg-[#a2845e]"],
+              ["reports", "Financial Reports", FileText, "bg-[#30b0c7]"],
+            ] as const).map(([id, label, Icon, color]) => (
+              <button key={id} type="button" onClick={() => setSection(id)} className="ios-row w-full flex items-center gap-3 px-4 min-h-[52px] text-left">
+                <span className={`ios-icon ${color}`}><Icon className="w-4 h-4 text-white" /></span>
+                <span className="flex-1 text-[15px] font-medium text-slate-900 dark:text-white">{label}</span>
+                <ChevronRight className="w-4 h-4 text-slate-400" />
+              </button>
+            ))}
+          </div>
+
+          <div className="ios-group bg-white dark:bg-slate-900 rounded-2xl overflow-hidden">
+        <button
+          type="button"
+          onClick={onLogout}
+          className="ios-row w-full flex items-center gap-3 px-4 min-h-[52px] text-left"
+        >
+          <span className="ios-icon bg-[#ff3b30]"><LogOut className="w-4 h-4 text-white" /></span>
+          <span className="text-[15px] font-medium ios-red">Logout</span>
+        </button>
+          </div>
+        </>
+      )}
+
+      {section === "profile" && (
+        <>
           {/* General Config */}
           <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
             <h3 className="font-bold text-slate-800 dark:text-slate-200 text-sm border-b border-slate-50 dark:border-slate-800/50 pb-2"><span id="settings-profile" className="scroll-mt-20">System Profile Configuration</span></h3>
@@ -343,6 +405,17 @@ export default function Settings({
                     <option value="daily">Trigger Automatic Daily Backups</option>
                     <option value="disabled">Disable All Backups Actions</option>
                   </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Monthly Salary</label>
+                  <input type="number" min={0} inputMode="decimal" value={monthlySalary} onChange={(e) => setMonthlySalary(e.target.value)} placeholder="0.00" className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50 dark:bg-slate-800/50" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Take-home Pay</label>
+                  <input type="number" min={0} inputMode="decimal" value={takeHomePay} onChange={(e) => setTakeHomePay(e.target.value)} placeholder="0.00" className="w-full text-xs p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50 dark:bg-slate-800/50" />
                 </div>
               </div>
 
@@ -419,8 +492,10 @@ export default function Settings({
               </div>
             </form>
           </div>
-
-          <span id="settings-security" className="block scroll-mt-20" />
+        </>
+      )}
+      {section === "security" && (
+        <>
           {/* Password Settings */}
           <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
             <h3 className="font-bold text-slate-800 dark:text-slate-200 text-sm border-b border-slate-50 dark:border-slate-800/50 pb-2 flex items-center gap-1.5 text-red-700 dark:text-red-400">
@@ -485,7 +560,10 @@ export default function Settings({
               </div>
             </form>
           </div>
-
+        </>
+      )}
+      {section === "activity" && (
+        <>
           {/* Activity logs section */}
           <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm flex flex-col">
             <div className="flex items-center justify-between border-b border-slate-50 dark:border-slate-800/50 pb-2 mb-3">
@@ -514,11 +592,10 @@ export default function Settings({
               ))}
             </div>
           </div>
-        </div>
-
-        <span id="settings-data" className="block scroll-mt-20" />
-          {/* Right Side: Backups panel */}
-        <div className="lg:col-span-1 space-y-6">
+        </>
+      )}
+      {section === "data" && (
+        <>
           <div className="bg-white dark:bg-slate-900 p-5 rounded-2xl border border-slate-100 dark:border-slate-800 shadow-sm space-y-4">
             <h3 className="font-bold text-slate-800 dark:text-slate-200 text-sm border-b border-slate-50 dark:border-slate-800/50 pb-2 flex items-center gap-1.5">
               <Database className="w-4 h-4 text-brand-500" />
@@ -630,8 +707,10 @@ export default function Settings({
               </div>
             </div>
           </div>
-        </div>
-      </div>
+        </>
+      )}
+      {section === "archives" && archivesView}
+      {section === "reports" && reportsView}
     </div>
   );
 }

@@ -6,7 +6,7 @@ import { CheckCircle2, AlertTriangle, Info, X } from "lucide-react";
 
 type Tone = "success" | "error" | "info";
 interface Toast { id: number; message: string; tone: Tone }
-interface PendingConfirm { message: string; confirmLabel: string; danger: boolean; resolve: (ok: boolean) => void }
+interface PendingConfirm { message: string; confirmLabel: string; cancelLabel?: string; danger: boolean; resolve: (ok: boolean) => void }
 
 let toasts: Toast[] = [];
 let pending: PendingConfirm | null = null;
@@ -27,13 +27,13 @@ export function notify(message: string, tone: Tone = "info"): Promise<void> {
 }
 
 /** Promise-based confirm. Destructive wording (delete/remove/overwrite/replace) gets a red button. */
-export function confirmDialog(message: string, confirmLabel?: string): Promise<boolean> {
+export function confirmDialog(message: string, confirmLabel?: string, cancelLabel?: string): Promise<boolean> {
   const lower = message.toLowerCase();
   const danger = /delete|remove|overwrite|replace/.test(lower);
   const label = confirmLabel ?? (/delete/.test(lower) ? "Delete" : /remove/.test(lower) ? "Remove" : danger ? "Yes, continue" : "Confirm");
   pending?.resolve(false);
   return new Promise(resolve => {
-    pending = { message, confirmLabel: label, danger, resolve };
+    pending = { message, confirmLabel: label, cancelLabel, danger, resolve };
     emit();
   });
 }
@@ -110,7 +110,7 @@ export function DialogHost() {
                 onClick={() => settle(false)}
                 className="py-3 text-sm font-bold border border-slate-300 dark:border-slate-600 text-slate-800 dark:text-slate-100"
               >
-                Cancel
+                {state.pending.cancelLabel ?? "Cancel"}
               </button>
               <button
                 autoFocus={!state.pending.danger}

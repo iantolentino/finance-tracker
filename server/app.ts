@@ -643,6 +643,12 @@ app.post("/api/loans", verifyToken, h(async (req, res) => {
     interestValue: parseFloat(req.body.interestValue) || 0,
     status: req.body.status || "Active",
     notes: req.body.notes || "",
+    ...(req.body.termMonths ? {
+      termMonths: parseInt(req.body.termMonths, 10) || 0,
+      monthlyRate: parseFloat(req.body.monthlyRate) || 0,
+      method: req.body.method === "reducing" ? "reducing" : "flat",
+      paidMonths: {}
+    } : {}),
     payments: [],
     createdAt: new Date().toISOString()
   };

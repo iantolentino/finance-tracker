@@ -178,8 +178,6 @@ button { line-height: 1.2; }
 :where(button, a):hover { filter: brightness(1.045); }
 :where(button, a) { text-underline-offset: 4px; }
 :where(button, a):not(:disabled):active { transform: translateY(1px); }
-:where(button, input, select, textarea) { border-radius: 0 !important; }
-:where(.rounded, .rounded-sm, .rounded-md, .rounded-lg, .rounded-xl, .rounded-2xl, .rounded-3xl) { border-radius: 4px !important; }
 :where(.rounded-full) { border-radius: 9999px; }
 button[class*="bg-brand-"], .bg-brand-600 { background-color: #5029ae !important; color: #ffffff !important; }
 button[class*="bg-brand-"]:hover, button.bg-brand-600:hover { background-color: #432191 !important; }
@@ -200,10 +198,6 @@ button[class*="bg-slate-"]:not([class*="bg-brand-"]):not([class*="bg-red-"]):not
 :where(.uppercase.tracking-wider) { letter-spacing: .2em; }
 :where(.text-brand-600,.text-brand-700) { color: #5029ae; }
 :where(.text-emerald-600) { color: #17883f; }
-:where(.fixed.inset-0 > div, .fixed.inset-0 > form) { border-top: 3px solid #5029ae; }
-@media (min-width: 861px) {
-  :where(.bg-white.rounded-xl,.bg-white.rounded-2xl,.bg-white.rounded-lg) { border-radius: 4px !important; }
-}
 @media (max-width: 860px) {
   h1 { font-size: clamp(28px, 7vw, 56px); }
   :where(button) { min-height: 42px; }
@@ -247,3 +241,245 @@ html.dark :where(.border,.border-slate-100,.border-slate-200,.border-slate-800) 
 html.dark :where(.bg-brand-50, .bg-brand-50\/50, .bg-brand-100) { background-color: #30166c66 !important; }
 /* Light hover tints (hover:bg-slate-50/100) flashed a pale row behind light text in dark mode. */
 html.dark :where([class*="hover:bg-slate-50"], [class*="hover:bg-slate-100"]):hover { background-color: #dcd9e814 !important; }
+
+/* ===== Login: iOS "Liquid Glass" (dark) ===== */
+.lg-login { background: #08070f; color: #fff; }
+.lg-glass {
+  position: relative; overflow: hidden;
+  background: rgba(255,255,255,.045);
+  border: 1px solid rgba(255,255,255,.06);
+  backdrop-filter: blur(22px) saturate(160%); -webkit-backdrop-filter: blur(22px) saturate(160%);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.5), inset 1px 0 0 rgba(255,255,255,.12), inset -1px 0 0 rgba(255,255,255,.06), inset 0 -1px 0 rgba(255,255,255,.08), 0 30px 60px rgba(0,0,0,.7);
+}
+.lg-glass::before, .lg-glass::after { content: ""; position: absolute; inset: 0; border-radius: inherit; pointer-events: none; }
+.lg-glass::before { background: linear-gradient(125deg, rgba(255,255,255,.22) 0%, rgba(255,255,255,.04) 30%, rgba(255,255,255,0) 55%, rgba(255,255,255,.06) 100%); }
+.lg-glass::after { opacity: .18; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3C/filter%3E%3Crect width='120' height='120' filter='url(%23n)'/%3E%3C/svg%3E"); }
+.lg-field { border-radius: 14px; background: rgba(255,255,255,.04); border: 1px solid rgba(255,255,255,.12); box-shadow: inset 0 1px 2px rgba(0,0,0,.4); transition: border-color .2s; }
+.lg-field:focus-within { border-color: #a78bfa; }
+.lg-login .lg-input, .lg-login .lg-input:focus { background: transparent !important; border: 0 !important; box-shadow: none !important; color: #fff !important; border-radius: 14px; font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif !important; }
+.lg-login, .lg-login button, .lg-login h2, .lg-login p, .lg-login label { font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif !important; }
+.lg-login input:-webkit-autofill { -webkit-text-fill-color: #fff; -webkit-box-shadow: 0 0 0 100px #16151d inset !important; caret-color: #fff; }
+
+/* iOS Safari zooms in on any field whose text is under 16px. Keep fields at 16px on touch devices. */
+@media (pointer: coarse) {
+  input, select, textarea { font-size: 16px !important; }
+}
+
+/* Login: override the app-wide square-corner / bg recolor rules */
+.lg-login .lg-glass.rounded-2xl { border-radius: 16px !important; }
+.lg-login form.lg-glass { border-radius: 24px !important; }
+.lg-login .lg-field, .lg-login .lg-input { border-radius: 14px !important; }
+html .lg-login button.lg-submit { border-radius: 9999px !important; background-color: #fff !important; color: #000 !important; border: 0 !important; }
+.lg-login .lg-eye { border-radius: 9999px !important; background: transparent !important; }
+.lg-login .lg-input:focus-visible { outline: none !important; }
+.lg-login .lg-field:focus-within { box-shadow: 0 0 0 3px rgba(167,139,250,.25), inset 0 1px 2px rgba(0,0,0,.4); }
+
+/* ======================================================================
+   iOS THEME (app-wide) - matches the Liquid Glass login.
+   Presentation only. Dark = glass on near-black; Light = iOS grouped gray.
+   ====================================================================== */
+:root { --ios-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display", system-ui, "Segoe UI", Roboto, sans-serif; }
+html, body, #root, button, input, select, textarea, option, h1, h2, h3, h4, h5, h6 { font-family: var(--ios-font) !important; }
+h1, h2, h3, h4, h5, h6 { letter-spacing: -.02em; line-height: 1.2; }
+body { line-height: 1.45; letter-spacing: 0; }
+:where(th) { letter-spacing: .04em; font-size: 11px; }
+:where(.uppercase.tracking-wider) { letter-spacing: .06em; }
+
+/* iOS corner radii */
+.rounded-lg { border-radius: 10px !important; }
+.rounded-xl { border-radius: 16px !important; }
+.rounded-2xl { border-radius: 20px !important; }
+.rounded-3xl { border-radius: 26px !important; }
+:where(button) { border-radius: 12px; }
+:where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { border-radius: 12px !important; }
+button[class*="bg-brand-"], .bg-brand-600 { background-color: #6d28d9 !important; }
+button[class*="bg-brand-"]:hover, button.bg-brand-600:hover { background-color: #5b21b6 !important; }
+
+/* ---------- Light ---------- */
+html:not(.dark) body { background: #f2f2f7 !important; color: #000 !important; }
+html:not(.dark) .bg-white, html:not(.dark) .bg-slate-850 { background-color: #fff !important; border-color: transparent !important; box-shadow: 0 1px 2px rgba(0,0,0,.04), 0 4px 16px rgba(0,0,0,.04) !important; }
+html:not(.dark) .bg-slate-50, html:not(.dark) .bg-slate-100 { background-color: #f2f2f7 !important; }
+html:not(.dark) :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { background: #f2f2f7 !important; border: 1px solid transparent !important; color: #000 !important; }
+html:not(.dark) :where(input, select, textarea):focus { border-color: #8b5cf6 !important; box-shadow: 0 0 0 3px rgba(139,92,246,.18) !important; }
+html:not(.dark) aside { background: rgba(255,255,255,.75) !important; backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); box-shadow: none !important; border-right: .5px solid rgba(0,0,0,.12) !important; }
+html:not(.dark) .ios-tabbar { background: rgba(249,249,249,.82) !important; border-top: .5px solid rgba(0,0,0,.15) !important; box-shadow: none !important; }
+
+/* ---------- Dark (glass) ---------- */
+html.dark body { background: #08070f !important; color: #fff !important; }
+html.dark .bg-white, html.dark .dark\:bg-slate-900, html.dark .dark\:bg-slate-850, html.dark .bg-slate-850 {
+  background-color: rgba(255,255,255,.045) !important;
+  border: 1px solid rgba(255,255,255,.07) !important;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.14), 0 12px 32px rgba(0,0,0,.45) !important;
+  backdrop-filter: blur(22px) saturate(160%) !important; -webkit-backdrop-filter: blur(22px) saturate(160%) !important;
+}
+/* Nested boxes inside a glass card stay flat (no double highlight/shadow). */
+html.dark :is(.bg-white, .dark\:bg-slate-900) :is(.bg-white, .dark\:bg-slate-900) { box-shadow: none !important; backdrop-filter: none !important; }
+html.dark .bg-slate-50, html.dark .bg-slate-100, html.dark .dark\:bg-slate-950, html.dark .dark\:bg-slate-800, html.dark [class*="dark:bg-slate-800/"] { background-color: rgba(255,255,255,.05) !important; }
+html.dark :where(input:not([type="checkbox"]):not([type="radio"]), select, textarea) { background: rgba(255,255,255,.05) !important; border: 1px solid rgba(255,255,255,.12) !important; color: #fff !important; box-shadow: inset 0 1px 2px rgba(0,0,0,.35) !important; }
+html.dark :where(input, select, textarea):focus { border-color: #a78bfa !important; box-shadow: 0 0 0 3px rgba(167,139,250,.22) !important; }
+html.dark select option { background: #1c1b24; }
+html.dark :where(.text-slate-600, .text-slate-500, .text-slate-400) { color: rgba(235,235,245,.6) !important; }
+html.dark :where(.border, .border-slate-100, .border-slate-200, .border-slate-800, .border-b, .border-t) { border-color: rgba(255,255,255,.08) !important; }
+html.dark aside { background: rgba(255,255,255,.03) !important; border-right: 1px solid rgba(255,255,255,.07) !important; backdrop-filter: blur(24px); -webkit-backdrop-filter: blur(24px); }
+html.dark .ios-tabbar { background: rgba(20,19,28,.72) !important; border-top: 1px solid rgba(255,255,255,.08) !important; box-shadow: inset 0 1px 0 rgba(255,255,255,.08) !important; }
+/* Modals/sheets: more opaque so content behind doesn't bleed through text. */
+html.dark .fixed.inset-0 > :is(div, form).bg-white, html.dark .fixed.inset-0 > :is(div, form)[class*="dark:bg-slate-9"] { background-color: rgba(28,27,36,.92) !important; }
+
+/* iOS tab bar + sidebar nav */
+.ios-tabbar { backdrop-filter: blur(24px) saturate(180%); -webkit-backdrop-filter: blur(24px) saturate(180%); }
+.ios-nav-item { border-radius: 10px !important; }
+.ios-nav-item.active { background: rgba(139,92,246,.16) !important; color: #7c3aed !important; }
+html.dark .ios-nav-item.active { background: rgba(167,139,250,.16) !important; color: #c4b5fd !important; }
+
+/* Settings grouped list (iOS) */
+.ios-icon { width: 29px; height: 29px; border-radius: 7px; display: inline-grid; place-items: center; flex-shrink: 0; }
+.ios-row { border-radius: 0 !important; }
+.ios-switch { width: 51px; height: 31px; border-radius: 999px; background: rgba(120,120,128,.32); position: relative; transition: background .25s; flex-shrink: 0; }
+.ios-switch > span { position: absolute; top: 2px; left: 2px; width: 27px; height: 27px; border-radius: 999px; background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.15), 0 1px 1px rgba(0,0,0,.16); transition: transform .25s; }
+.ios-switch.on { background: #34c759; }
+.ios-switch.on > span { transform: translateX(20px); }
+html:not(.dark) aside.ios-drawer { background: rgba(255,255,255,.94) !important; }
+html.dark aside.ios-drawer { background: rgba(22,21,30,.94) !important; }
+.rounded-full { border-radius: 9999px !important; }
+/* No top bar on phones/tablets any more: keep content clear of the notch / Dynamic Island. */
+@media (max-width: 1023px) { main { padding-top: calc(env(safe-area-inset-top) + 16px) !important; } }
+
+/* ===== iOS system palette + controls ===== */
+:root { --ios-tint: #5856d6; --ios-green: #248a3d; --ios-red: #d70015; --ios-orange: #c93400; --ios-fill: rgba(120,120,128,.12); --ios-sep: rgba(60,60,67,.18); }
+html.dark { --ios-tint: #7d7aff; --ios-green: #30d158; --ios-red: #ff6961; --ios-orange: #ffb340; --ios-fill: rgba(120,120,128,.24); --ios-sep: rgba(84,84,88,.6); }
+.ios-green { color: var(--ios-green) !important; }
+.ios-red { color: var(--ios-red) !important; }
+
+/* Buttons */
+button[class*="bg-brand-"], .bg-brand-600, .ios-btn-filled { background-color: var(--ios-tint) !important; color: #fff !important; }
+button[class*="bg-brand-"]:hover, button.bg-brand-600:hover { background-color: var(--ios-tint) !important; filter: brightness(.94); }
+button[class*="bg-emerald-6"], button[class*="bg-green-6"] { background-color: var(--ios-green) !important; color: #fff !important; }
+button[class*="bg-red-6"] { background-color: var(--ios-red) !important; color: #fff !important; }
+button:is([class*="bg-brand-"], [class*="bg-emerald-6"], [class*="bg-green-6"], [class*="bg-red-6"]):not(.rounded-full) { border-radius: 12px !important; min-height: 38px; padding-left: 14px; padding-right: 14px; font-weight: 600; font-size: 14px; box-shadow: none !important; }
+.ios-btn-filled { border-radius: 12px !important; }
+.ios-btn-tinted { background: color-mix(in srgb, var(--ios-tint) 15%, transparent) !important; color: var(--ios-tint) !important; border-radius: 10px !important; }
+.ios-icon-btn { width: 36px; height: 36px; min-width: 36px !important; min-height: 36px !important; display: inline-grid; place-items: center; border-radius: 999px !important; background: var(--ios-fill) !important; color: var(--ios-tint) !important; border: 0 !important; }
+.ios-icon-btn.danger { color: var(--ios-red) !important; }
+.ios-icon-btn.plain { color: inherit !important; }
+
+/* Segmented control */
+.ios-segmented { display: flex; padding: 2px; border-radius: 10px; background: var(--ios-fill); gap: 0; }
+.ios-segmented > button { flex: 1; min-height: 32px !important; padding: 0 6px; border-radius: 8px !important; font-size: 13px; font-weight: 500; color: inherit; background: transparent; white-space: nowrap; }
+.ios-segmented > button.on { background: #fff; box-shadow: 0 3px 8px rgba(0,0,0,.12), 0 3px 1px rgba(0,0,0,.04); font-weight: 600; }
+html.dark .ios-segmented > button.on { background: #636366; }
+
+/* List cells */
+.ios-cell { border-radius: 14px !important; background: var(--ios-fill); border: 1px solid transparent; transition: background .15s; }
+.ios-cell.selected { border-color: var(--ios-tint); background: color-mix(in srgb, var(--ios-tint) 14%, transparent); }
+html:not(.dark) .ios-cell { background: #f2f2f7; }
+
+/* Tone down saturated tints: iOS-style translucent fills, readable in both modes */
+html.dark :where(.bg-emerald-50, .bg-emerald-100, .bg-green-50, .bg-green-100) { background-color: rgba(48,209,88,.16) !important; }
+html.dark :where(.bg-red-50, .bg-red-100) { background-color: rgba(255,69,58,.16) !important; }
+html.dark :where(.bg-orange-50, .bg-orange-100, .bg-amber-50, .bg-amber-100) { background-color: rgba(255,159,10,.16) !important; }
+html.dark :where(.bg-brand-50, .bg-brand-100, .bg-purple-50, .bg-purple-100, .bg-indigo-50, .bg-indigo-100) { background-color: rgba(125,122,255,.18) !important; }
+html.dark :where(.text-emerald-500, .text-emerald-600, .text-emerald-700, .text-emerald-800, .text-green-600, .text-green-700, .text-green-800) { color: var(--ios-green) !important; }
+html.dark :where(.text-red-500, .text-red-600, .text-red-700, .text-red-800) { color: var(--ios-red) !important; }
+html.dark :where(.text-orange-500, .text-orange-600, .text-orange-700, .text-orange-800, .text-amber-600, .text-amber-700, .text-amber-800) { color: var(--ios-orange) !important; }
+html.dark :where(.text-brand-400, .text-brand-500, .text-brand-600, .text-brand-700, .text-brand-800, .text-purple-700, .text-purple-800, .text-indigo-700) { color: var(--ios-tint) !important; }
+html:not(.dark) :where(.text-emerald-500, .text-emerald-600, .text-green-600) { color: var(--ios-green) !important; }
+html:not(.dark) :where(.text-red-500, .text-red-600) { color: var(--ios-red) !important; }
+html:not(.dark) :where(.text-orange-500, .text-orange-600) { color: var(--ios-orange) !important; }
+html:not(.dark) :where(.text-brand-500, .text-brand-600, .text-brand-700) { color: var(--ios-tint) !important; }
+html.dark .bg-slate-900:not(.dark\:bg-slate-900) { background-color: var(--ios-fill) !important; }
+/* Compact toolbar buttons (Summary / Add) keep their own small size. */
+button.ios-btn-filled.h-9, button.ios-btn-tinted.h-9 { min-height: 36px !important; padding-left: 12px !important; padding-right: 12px !important; font-size: 13px !important; }
+/* iOS round checkmark (tick a month as paid) */
+.ios-check { width: 28px; height: 28px; min-width: 28px !important; min-height: 28px !important; border-radius: 999px !important; border: 2px solid rgba(142,142,147,.6); display: inline-grid; place-items: center; flex-shrink: 0; background: transparent; padding: 0; }
+.ios-check.on { border-color: transparent; color: var(--ios-green); }
+.ios-icon-btn.plain{background:transparent !important}
+/* SOA sheet: always a white paper look, readable in light and dark mode */
+html .soa-sheet { background: #fff !important; color: #1c1c1e !important; }
+html .soa-sheet .soa-muted { color: #6e6e73 !important; }
+html .soa-sheet .soa-rule { border-bottom: 1px solid #e5e5ea; }
+html .soa-sheet .soa-box { padding: 14px 16px; border-radius: 14px; background: #f2f2f7 !important; color: #1c1c1e !important; }
+html .soa-sheet .soa-box.soa-paid { background: #e3f6e8 !important; color: #1b7f3b !important; }
+.ios-check { transition: transform .12s ease; }
+.ios-check:active { transform: scale(.88); }
+
+/* ===== Navigation modes =====
+   Desktop/laptop (wide screen + mouse): left sidebar.
+   Phones and tablets (any touch screen, or narrower than 1024px): floating dock. */
+.app-sidebar { display: none; }
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
+  .app-sidebar { display: flex; }
+  .app-dock, .app-drawer { display: none !important; }
+}
+/* room for the dock */
+.app-main { padding-bottom: calc(110px + env(safe-area-inset-bottom)) !important; }
+@media (min-width: 768px) { .app-main { padding-bottom: 32px !important; padding-right: 112px !important; } }
+@media (min-width: 1024px) and (hover: hover) and (pointer: fine) { .app-main { padding-right: 32px !important; } }
+
+.ios-dock {
+  position: fixed; z-index: 40; left: 50%; transform: translateX(-50%);
+  bottom: calc(14px + env(safe-area-inset-bottom));
+  display: flex; align-items: center; padding: 6px; border-radius: 999px;
+  background: rgba(255,255,255,.72); border: 1px solid rgba(0,0,0,.06);
+  box-shadow: 0 10px 30px rgba(0,0,0,.14), inset 0 1px 0 rgba(255,255,255,.7);
+  backdrop-filter: blur(28px) saturate(170%); -webkit-backdrop-filter: blur(28px) saturate(170%);
+}
+html.dark .ios-dock { background: rgba(44,44,48,.72); border-color: rgba(255,255,255,.12); box-shadow: inset 0 1px 0 rgba(255,255,255,.16), 0 12px 32px rgba(0,0,0,.5); }
+.ios-dock.vertical {
+  flex-direction: column; left: auto; right: calc(16px + env(safe-area-inset-right)); top: 50%; bottom: auto; transform: translateY(-50%);
+}
+.ios-dock-pill {
+  position: absolute; top: 0; left: 0; border-radius: 999px; pointer-events: none;
+  background: rgba(0,0,0,.07);
+  transition: transform .38s cubic-bezier(.34,1.4,.5,1), width .38s cubic-bezier(.34,1.4,.5,1), height .38s cubic-bezier(.34,1.4,.5,1);
+}
+html.dark .ios-dock-pill { background: rgba(255,255,255,.16); box-shadow: inset 0 1px 0 rgba(255,255,255,.2); }
+html .ios-dock button.ios-dock-btn {
+  position: relative; z-index: 1; width: 64px; height: 52px; min-height: 0 !important; padding: 0 !important;
+  border-radius: 999px !important; background: transparent !important; border: 0 !important;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+  font-size: 10px !important; font-weight: 600 !important; color: rgba(60,60,67,.6) !important; transition: color .2s;
+}
+html.dark .ios-dock button.ios-dock-btn { color: rgba(235,235,245,.6) !important; }
+html .ios-dock button.ios-dock-btn.on { color: var(--ios-tint) !important; }
+html.dark .ios-dock button.ios-dock-btn.on { color: #fff !important; }
+html .ios-dock button.ios-dock-add {
+  position: relative; z-index: 1; width: 50px; height: 50px; min-height: 0 !important; padding: 0 !important; margin: 0 4px;
+  border-radius: 999px !important; background: var(--ios-tint) !important; color: #fff !important; border: 0 !important;
+  display: grid; place-items: center; box-shadow: 0 4px 14px rgba(88,86,214,.4); transition: transform .15s;
+}
+.ios-dock button:active { transform: scale(.92); }
+.ios-dock.vertical button.ios-dock-btn { width: 68px; height: 60px; }
+.ios-dock.vertical button.ios-dock-add { margin: 4px 0; }
+
+/* ===== Hybrid layout: bento tiles (v2) + inset grouped lists (v1) ===== */
+html .bento-tile {
+  display: flex; flex-direction: column; justify-content: space-between; gap: 6px;
+  min-height: 128px; padding: 14px; border-radius: 22px !important;
+  background: #fff; border: 0; box-shadow: none; transition: transform .15s;
+}
+html.dark .bento-tile { background: #1c1c1e; }
+html .bento-tile.col-span-2 { min-height: 0; }
+html button.bento-tile { min-height: 128px !important; padding: 14px !important; font-weight: 400 !important; }
+html button.bento-tile.col-span-2 { min-height: 0 !important; }
+.bento-tile:active { transform: scale(.98); }
+.bento-label { font-size: 12px; font-weight: 600; color: #8e8e93; display: flex; gap: 6px; align-items: center; }
+.bento-big { font-size: 25px; font-weight: 700; letter-spacing: -.5px; font-variant-numeric: tabular-nums; color: #000; line-height: 1.15; word-break: break-word; }
+html.dark .bento-big { color: #fff; }
+html.dark .bento-big.ios-red, html .bento-big.ios-red { color: var(--ios-red); }
+.bento-note { font-size: 12px; color: #8e8e93; display: block; }
+.bento-ring { width: 62px; height: 62px; border-radius: 50%; display: grid; place-items: center; }
+.bento-ring > span { width: 48px; height: 48px; border-radius: 50%; display: grid; place-items: center; font-size: 13px; font-weight: 700; background: #fff; color: #000; }
+html.dark .bento-ring > span { background: #1c1c1e; color: #fff; }
+
+.ios-group-title { font-size: 12px; text-transform: uppercase; letter-spacing: .3px; color: #8e8e93; margin: 0 16px 6px; }
+html .ios-group { background: #fff; border-radius: 14px !important; overflow: hidden; }
+html.dark .ios-group { background: #1c1c1e; }
+html .ios-group-cell {
+  display: flex; align-items: center; gap: 11px; padding: 12px 14px !important; font-size: 15px !important; font-weight: 400 !important;
+  min-height: 48px !important; position: relative; background: transparent !important; border: 0 !important; border-radius: 0 !important;
+}
+.ios-group-cell + .ios-group-cell::before { content: ""; position: absolute; top: 0; left: 14px; right: 0; height: 1px; background: rgba(60,60,67,.18); }
+html.dark .ios-group-cell + .ios-group-cell::before { background: rgba(84,84,88,.55); }
+html.dark main { background: #000; }
+html.dark body, html.dark .min-h-screen { background-color: #000 !important; }

@@ -300,6 +300,16 @@ export default function BudgetTracker({
       .catch(() => { autoCopiedFor.current = null; });
   }, [loading, error, budgets, budgetMonth, pastBudgets]);
 
+  useEffect(() => {
+    const pay = settings.takeHomePay || 0;
+    if (loading || error || pay <= 0 || activeBudget.salary === pay) return;
+    // Past months keep the pay they were budgeted with.
+    if (monthKey(budgetMonth) < monthKey(MONTH_NAMES[new Date().getMonth()] + " " + new Date().getFullYear())) return;
+    api.updateBudgetConfig({ month: budgetMonth, salary: pay, additionalIncome: activeBudget.additionalIncome })
+      .then(updated => setBudgets(prev => prev.some(b => b.month === budgetMonth) ? prev.map(b => b.month === budgetMonth ? updated : b) : [...prev, updated]))
+      .catch(() => {});
+  }, [loading, error, settings.takeHomePay, budgetMonth, activeBudget.salary]);
+
   const handleAddDefaultCategories = async () => {
     const existing = new Set(activeBudget.allocations.map(a => a.category.toLowerCase()));
     const missing = DEFAULT_CATEGORIES.filter(c => !existing.has(c.toLowerCase()));
@@ -322,7 +332,8 @@ export default function BudgetTracker({
   };
 
   // Calculations for dashboard circles & stats
-  const salary = activeBudget.salary;
+  // Take-home pay from Settings is what gets budgeted; older months keep their own stored figure.
+  const salary = activeBudget.salary || settings.takeHomePay || 0;
   const totalAllocated = useMemo(
     () => activeBudget.allocations.reduce((sum, a) => sum + a.allocatedAmount, 0),
     [activeBudget]
@@ -388,44 +399,15 @@ export default function BudgetTracker({
 
   return (
     <div className="space-y-6">
-      {/* 1. Header & Active Cycle Selector */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800/80 shadow-sm">
-        <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 px-2.5 py-1 bg-brand-50 dark:bg-brand-900/30 text-brand-600 dark:text-brand-400 rounded-lg text-[10px] font-bold uppercase tracking-wider">
-            <Calendar className="w-3.5 h-3.5" />
-            Active Budget Cycle
-          </div>
-          <h2 className="text-lg font-extrabold text-slate-900 dark:text-white tracking-tight flex items-center gap-2">
-            Monthly Budgeting
-            <span className="text-brand-600 dark:text-brand-400 font-medium">({budgetMonth})</span>
-          </h2>
-          <p className="text-xs text-slate-400 dark:text-slate-500 max-w-xl">
-            1. Set your salary · 2. Give each category a budget · 3. Log what you spend.
-          </p>
+      {/* 1. Header */}
+      <div className="flex items-end justify-between gap-3">
+        <div>
+          <h1 className="text-[24px] sm:text-[28px] font-bold tracking-tight text-slate-900 dark:text-white whitespace-nowrap">Monthly Budget</h1>
+          <p className="text-[15px] text-slate-500 dark:text-slate-400">{budgetMonth}</p>
         </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            onClick={() => { setHistoryExpanded(pastBudgets[0]?.month ?? null); setHistoryOpen(true); }}
-            className="inline-flex items-center justify-center px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm transition"
-          >
-            <Calendar className="w-3.5 h-3.5 mr-1.5 text-brand-500" />
-            Past months
-          </button>
-          <button
-            onClick={() => setRolloverModalOpen(true)}
-            className="inline-flex items-center justify-center px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-300 bg-slate-50 dark:bg-slate-800/50 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm transition"
-          >
-            <RotateCcw className="w-3.5 h-3.5 mr-1.5 text-brand-500" />
-            Rollover Template
-          </button>
-          <button
-            onClick={openIncomeModal}
-            className="inline-flex items-center justify-center px-4 py-2 text-xs font-bold text-white bg-brand-600 hover:bg-brand-700 rounded-xl shadow-sm transition"
-          >
-            <Wallet className="w-3.5 h-3.5 mr-1.5" />
-            Set Salary
-          </button>
+        <div className="flex gap-2">
+          <button onClick={() => { setHistoryExpanded(pastBudgets[0]?.month ?? null); setHistoryOpen(true); }} className="ios-btn-tinted h-9 whitespace-nowrap">Past months</button>
+          <button onClick={() => setRolloverModalOpen(true)} className="ios-icon-btn" aria-label="Rollover template"><RotateCcw className="w-4 h-4" /></button>
         </div>
       </div>
 
@@ -436,7 +418,7 @@ export default function BudgetTracker({
         {/* Salary Card */}
         <div className="p-3 sm:p-4 bg-white dark:bg-slate-900 rounded-2xl border border-slate-100 dark:border-slate-800/80 shadow-sm space-y-2 sm:space-y-3 relative overflow-hidden">
           <div className="flex items-center justify-between">
-            <span className="text-[10px] sm:text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Salary / mo</span>
+            <span className="text-[10px] sm:text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">Take-home pay</span>
             <div className="p-1.5 sm:p-2 bg-emerald-50 dark:bg-emerald-900/20 text-emerald-600 dark:text-emerald-400 rounded-xl">
               <TrendingUp className="w-3.5 h-3.5 sm:w-4 sm:h-4" />
             </div>
@@ -447,7 +429,7 @@ export default function BudgetTracker({
             </h3>
             <p className="text-[9px] sm:text-[10px] text-slate-400 mt-1">
               {salary === 0
-                ? "Tap Set Salary"
+                ? "Set it in Settings › Profile & billing"
                 : salary > totalAllocated
                 ? `${settings.currency} ${(salary - totalAllocated).toLocaleString()} not in a category yet`
                 : "All of it is in categories"}
@@ -470,7 +452,7 @@ export default function BudgetTracker({
             </h3>
             <div className="flex items-center gap-1.5 mt-1 text-[9px] sm:text-[10px]">
               <span className="text-brand-600 dark:text-brand-400 font-bold">{allocationProgress.toFixed(0)}%</span>
-              <span className="text-slate-400">of salary in categories</span>
+              <span className="text-slate-400">of take-home in categories</span>
             </div>
           </div>
           <div className="absolute bottom-0 inset-x-0 h-1 bg-brand-500" />

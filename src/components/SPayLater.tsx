@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { Customer, Purchase, Payment, SystemSettings } from "../types";
 import { confirmDialog, notify } from "../dialogs";
+import MonthPicker from "./MonthPicker";
 import { purchaseSchedule, paidMap, monthKey, monthLabel, shiftMonth, todayStr, ScheduleRow } from "../schedule";
 
 // "<prefix>-<ms>" -> ms (0 if the id isn't in that shape).
@@ -1188,15 +1189,14 @@ export default function SPayLater({
               </div>
 
               <div>
-                  <label className="block text-xs font-semibold text-slate-600 mb-1">Installment Months</label>
-                  <input
-                    type="number"
-                    min={1}
-                    required
-                    value={purchaseModal.installmentMonths || ""}
-                    onChange={(e) => setPurchaseModal({ ...purchaseModal, installmentMonths: Number(e.target.value) })}
-                    className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50"
-                  />
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Months to pay</label>
+                  <MonthPicker value={purchaseModal.installmentMonths} onChange={(m) => setPurchaseModal({ ...purchaseModal, installmentMonths: m })} />
+                  {purchaseModal.totalAmount > 0 && purchaseModal.installmentMonths > 1 && (
+                    <div className="ios-cell p-3 mt-2 grid grid-cols-2 gap-2 text-center">
+                      <div><span className="block text-[11px] text-slate-500 dark:text-slate-400">Monthly</span><span className="block text-[15px] font-semibold text-slate-900 dark:text-white">{formatCurrency(Math.round((purchaseModal.totalAmount / purchaseModal.installmentMonths) * 100) / 100)}</span></div>
+                      <div><span className="block text-[11px] text-slate-500 dark:text-slate-400">Last due</span><span className="block text-[15px] font-semibold text-slate-900 dark:text-white">{purchaseModal.dueDate ? addDueMonths(purchaseModal.dueDate, purchaseModal.installmentMonths - 1) : "—"}</span></div>
+                    </div>
+                  )}
               </div>
 
               <div>
@@ -1225,11 +1225,6 @@ export default function SPayLater({
                     onChange={(e) => setPurchaseModal({ ...purchaseModal, dueDate: e.target.value })}
                     className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50"
                   />
-                  {purchaseModal.dueDate && purchaseModal.installmentMonths > 1 && (
-                    <p className="text-[11px] text-slate-500 mt-1">
-                      {formatCurrency(purchaseModal.totalAmount / purchaseModal.installmentMonths)}/mo, last due {addDueMonths(purchaseModal.dueDate, purchaseModal.installmentMonths - 1)}
-                    </p>
-                  )}
                 </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Remarks / Note</label>

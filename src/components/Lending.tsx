@@ -22,6 +22,7 @@ import {
 import html2canvas from "html2canvas-pro";
 import { Loan, LoanPayment, SystemSettings } from "../types";
 import { confirmDialog, notify } from "../dialogs";
+import MonthPicker from "./MonthPicker";
 import { solveLoan, loanSchedule, paidMap, addMonthsISO, todayStr, ScheduleRow } from "../schedule";
 
 interface LendingProps {
@@ -721,11 +722,7 @@ export default function Lending({
                     </div>
                     <div>
                       <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1">Months</label>
-                      <div className="ios-segmented">
-                        {[1, 2, 3, 6, 12].map(m => (
-                          <button key={m} type="button" onClick={() => setLoanModal({ ...loanModal, termMonths: m })} className={months === m ? "on" : ""}>{m}</button>
-                        ))}
-                      </div>
+                      <MonthPicker value={months} onChange={(m) => setLoanModal({ ...loanModal, termMonths: m })} />
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div>

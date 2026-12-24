@@ -3,7 +3,7 @@
 A full-stack personal finance application for tracking **SPayLater** customer balances, peer/cash lending, a monthly budget tracker, financial reports, and backups — deployed on Vercel with Postgres-backed storage. 
 
 ## 🌟 Key Modules & Features
-
+ 
 1. **SPayLater Tracker**  
    - Manage multiple customer profiles.
    - Track purchases, quantity, original costs, and installment plans.

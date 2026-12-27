@@ -364,7 +364,10 @@ export default function SPayLater({
   const monthTotals = useMemo(() => {
     const paid = monthCustomers.reduce((s, c) => s + c.monthPaid, 0);
     const unpaid = monthCustomers.reduce((s, c) => s + c.monthUnpaid, 0);
-    return { due: paid + unpaid, paid, unpaid };
+    // Installments count only this month's share of the original price.
+    const original = monthCustomers.flatMap(c => c.monthRows)
+      .reduce((s, { purchase: p }) => s + (p.originalCost || p.totalAmount) / Math.max(1, p.installmentMonths || 1), 0);
+    return { due: paid + unpaid, paid, unpaid, original };
   }, [monthCustomers]);
 
   // Total receivables summary for the list
@@ -1196,6 +1199,10 @@ export default function SPayLater({
           <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
             <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Month Summary · {monthLabel(viewMonth)}</h4>
             <div className="space-y-2 text-xs pb-4 mb-4 border-b border-slate-100 dark:border-white/10">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Original price:</span>
+                <span className="font-semibold text-slate-900">{formatCurrency(monthTotals.original)}</span>
+              </div>
               <div className="flex justify-between">
                 <span className="text-slate-500">Due this month:</span>
                 <span className="font-semibold text-slate-900">{formatCurrency(monthTotals.due)}</span>

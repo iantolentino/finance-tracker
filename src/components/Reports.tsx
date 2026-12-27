@@ -14,6 +14,7 @@ import {
   TrendingDown
 } from "lucide-react";
 import { Customer, Purchase, Payment, Loan, SystemSettings } from "../types";
+import { owedAmount, unpaidRows, todayStr } from "../schedule";
 
 interface ReportsProps {
   customers: Customer[];
@@ -54,7 +55,7 @@ export default function Reports({
       const custPurchases = purchases.filter(p => p.customerId === c.id && p.billingCycle === activeCycle);
       const custPayments = payments.filter(p => p.customerId === c.id && p.billingCycle === activeCycle);
 
-      const totalBuy = custPurchases.reduce((sum, p) => sum + p.totalAmount, 0) + (c.carriedOverBalance || 0);
+      const totalBuy = custPurchases.reduce((sum, p) => sum + owedAmount(p), 0) + (c.carriedOverBalance || 0);
       const totalPaid = custPayments.reduce((sum, p) => sum + p.amountPaid, 0);
       const remainingBalance = Math.max(0, totalBuy - totalPaid);
 
@@ -93,7 +94,7 @@ export default function Reports({
   const overdueReportData = useMemo(() => {
     return computedCustomers
       .filter(c => {
-        const hasOverduePurchases = purchases.some(p => p.customerId === c.id && p.billingCycle === activeCycle && p.dueDate && new Date(p.dueDate).getTime() < Date.now());
+        const hasOverduePurchases = purchases.some(p => p.customerId === c.id && p.billingCycle === activeCycle && p.dueDate && unpaidRows(p).some(r => r.due < todayStr()));
         const isOverdue = c.status === "Overdue" || hasOverduePurchases;
         return isOverdue && c.remainingBalance > 0 && c.fullName.toLowerCase().includes(searchQuery.toLowerCase());
       })

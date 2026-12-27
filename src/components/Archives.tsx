@@ -15,6 +15,7 @@ import {
   AlertCircle
 } from "lucide-react";
 import { Archive, SystemSettings } from "../types";
+import { owedAmount } from "../schedule";
 import { confirmDialog, notify } from "../dialogs";
 
 interface ArchivesProps {
@@ -55,7 +56,7 @@ export default function Archives({ archives, settings, onRestoreArchive }: Archi
       const purchs = arch.data.purchases || [];
       const pays = arch.data.payments || [];
 
-      const totalPurchases = purchs.reduce((sum, p) => sum + p.totalAmount, 0) + custs.reduce((sum, c) => sum + (c.carriedOverBalance || 0), 0);
+      const totalPurchases = purchs.reduce((sum, p) => sum + owedAmount(p), 0) + custs.reduce((sum, c) => sum + (c.carriedOverBalance || 0), 0);
       const totalPaid = pays.reduce((sum, p) => sum + p.amountPaid, 0);
       const outstanding = Math.max(0, totalPurchases - totalPaid);
 
@@ -86,7 +87,7 @@ export default function Archives({ archives, settings, onRestoreArchive }: Archi
     const custPurchases = selectedArchive.data.purchases.filter(p => p.customerId === selectedCustomerId);
     const custPayments = selectedArchive.data.payments.filter(p => p.customerId === selectedCustomerId);
 
-    const totalBuy = custPurchases.reduce((sum, p) => sum + p.totalAmount, 0) + (customer.carriedOverBalance || 0);
+    const totalBuy = custPurchases.reduce((sum, p) => sum + owedAmount(p), 0) + (customer.carriedOverBalance || 0);
     const totalPay = custPayments.reduce((sum, p) => sum + p.amountPaid, 0);
     const remaining = Math.max(0, totalBuy - totalPay);
 
@@ -229,7 +230,7 @@ export default function Archives({ archives, settings, onRestoreArchive }: Archi
                     <span className="block text-slate-400 dark:text-slate-500 uppercase font-semibold text-[10px]">Total Billed</span>
                     <span className="block text-sm font-bold mt-1 text-slate-800 dark:text-slate-200">
                       {formatCurrency(
-                        selectedArchive.data.purchases.reduce((sum, p) => sum + p.totalAmount, 0) +
+                        selectedArchive.data.purchases.reduce((sum, p) => sum + owedAmount(p), 0) +
                         selectedArchive.data.customers.reduce((sum, c) => sum + (c.carriedOverBalance || 0), 0)
                       )}
                     </span>
@@ -245,7 +246,7 @@ export default function Archives({ archives, settings, onRestoreArchive }: Archi
                     <span className="block text-sm font-bold mt-1 text-orange-600">
                       {formatCurrency(
                         Math.max(0,
-                          (selectedArchive.data.purchases.reduce((sum, p) => sum + p.totalAmount, 0) + selectedArchive.data.customers.reduce((sum, c) => sum + (c.carriedOverBalance || 0), 0)) -
+                          (selectedArchive.data.purchases.reduce((sum, p) => sum + owedAmount(p), 0) + selectedArchive.data.customers.reduce((sum, c) => sum + (c.carriedOverBalance || 0), 0)) -
                           selectedArchive.data.payments.reduce((sum, p) => sum + p.amountPaid, 0)
                         )
                       )}
@@ -276,7 +277,7 @@ export default function Archives({ archives, settings, onRestoreArchive }: Archi
                       // Calculate balance
                       const custPurchases = selectedArchive.data.purchases.filter(p => p.customerId === c.id);
                       const custPayments = selectedArchive.data.payments.filter(p => p.customerId === c.id);
-                      const totalBuy = custPurchases.reduce((sum, p) => sum + p.totalAmount, 0) + (c.carriedOverBalance || 0);
+                      const totalBuy = custPurchases.reduce((sum, p) => sum + owedAmount(p), 0) + (c.carriedOverBalance || 0);
                       const totalPay = custPayments.reduce((sum, p) => sum + p.amountPaid, 0);
                       const bal = Math.max(0, totalBuy - totalPay);
 

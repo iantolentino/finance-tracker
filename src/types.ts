@@ -23,8 +23,9 @@ export interface Purchase {
   installmentMonths: number;
   // Months marked paid in the UI (stored via the purchase update route; the balance itself comes from payments).
   installmentsPaid?: number;
-  // installment index -> id of the payment logged when that month was ticked ("legacy" = from the old count)
+  // installment index -> id of the payment logged when that month was ticked ("legacy" = from the old count, "old" = paid before tracking, no payment logged)
   paidMonths?: Record<string, string>;
+  priceNote?: string;
   remarks: string;
   billingCycle: string;
 }

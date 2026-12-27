@@ -27,6 +27,7 @@ import {
   ChevronRight
 } from "lucide-react";
 import { Customer, Purchase, Payment, Loan, ActivityLog, SystemSettings } from "../types";
+import { owedAmount, unpaidRows } from "../schedule";
 
 interface DashboardProps {
   customers: Customer[];
@@ -72,7 +73,7 @@ export default function Dashboard({
     const activePurchases = purchases.filter(p => p.billingCycle === activeCycle);
     const activePayments = payments.filter(p => p.billingCycle === activeCycle);
 
-    const totalPurchasesAmount = activePurchases.reduce((sum, p) => sum + p.totalAmount, 0);
+    const totalPurchasesAmount = activePurchases.reduce((sum, p) => sum + owedAmount(p), 0);
     const totalCarriedOver = activeCustomers.reduce((sum, c) => sum + (c.carriedOverBalance || 0), 0);
     const totalReceivables = totalPurchasesAmount + totalCarriedOver;
 
@@ -139,9 +140,9 @@ export default function Dashboard({
     let lendingOverdue = 0;
 
     purchases.forEach(p => {
-      if (p.billingCycle === activeCycle && p.dueDate && p.dueDate < todayStr) {
-        // Calculate paid proportion if needed, or simple total
-        spayLaterOverdue += p.totalAmount;
+      if (p.billingCycle === activeCycle && p.dueDate) {
+        // Only the unpaid months that are already past due
+        unpaidRows(p).forEach(r => { if (r.due < todayStr) spayLaterOverdue += r.amount; });
       }
     });
 
@@ -182,14 +183,15 @@ export default function Dashboard({
     activeCustomers.forEach(c => {
       const custPurchases = purchases.filter(p => p.customerId === c.id && p.billingCycle === activeCycle);
       const custPayments = payments.filter(p => p.customerId === c.id && p.billingCycle === activeCycle);
-      const totalDue = custPurchases.reduce((sum, p) => sum + p.totalAmount, 0) + (c.carriedOverBalance || 0);
+      const totalDue = custPurchases.reduce((sum, p) => sum + owedAmount(p), 0) + (c.carriedOverBalance || 0);
       const totalPaid = custPayments.reduce((sum, p) => sum + p.amountPaid, 0);
       const remaining = totalDue - totalPaid;
       if (remaining <= 0) return;
 
-      const overduePurchase = custPurchases.find(p => p.dueDate && new Date(p.dueDate).getTime() < now);
-      if (overduePurchase) {
-        const daysOverdue = Math.max(1, Math.ceil((now - new Date(overduePurchase.dueDate).getTime()) / (24 * 60 * 60 * 1000)));
+      const unpaidDues = custPurchases.filter(p => p.dueDate).flatMap(unpaidRows).map(r => r.due).sort();
+      const overdueDue = unpaidDues.find(due => new Date(due).getTime() < now);
+      if (overdueDue) {
+        const daysOverdue = Math.max(1, Math.ceil((now - new Date(overdueDue).getTime()) / (24 * 60 * 60 * 1000)));
         items.push({
           key: `cust-overdue-${c.id}`, kind: "customer", id: c.id, title: c.fullName,
           detail: `${daysOverdue} day${daysOverdue === 1 ? "" : "s"} overdue`,
@@ -198,13 +200,12 @@ export default function Dashboard({
         return;
       }
 
-      const dueSoonPurchase = custPurchases.find(p => {
-        if (!p.dueDate) return false;
-        const dueTime = new Date(p.dueDate).getTime();
+      const dueSoon = unpaidDues.find(due => {
+        const dueTime = new Date(due).getTime();
         return dueTime >= now && dueTime - now <= threeDaysMs;
       });
-      if (dueSoonPurchase) {
-        const daysLeft = Math.max(0, Math.ceil((new Date(dueSoonPurchase.dueDate).getTime() - now) / (24 * 60 * 60 * 1000)));
+      if (dueSoon) {
+        const daysLeft = Math.max(0, Math.ceil((new Date(dueSoon).getTime() - now) / (24 * 60 * 60 * 1000)));
         items.push({
           key: `cust-soon-${c.id}`, kind: "customer", id: c.id, title: c.fullName,
           detail: daysLeft === 0 ? "Due today" : `Due in ${daysLeft} day${daysLeft === 1 ? "" : "s"}`,
@@ -248,7 +249,7 @@ export default function Dashboard({
       const custPurchases = purchases.filter(p => p.customerId === c.id && p.billingCycle === activeCycle);
       const custPayments = payments.filter(p => p.customerId === c.id && p.billingCycle === activeCycle);
 
-      const totalBuy = custPurchases.reduce((sum, p) => sum + p.totalAmount, 0) + (c.carriedOverBalance || 0);
+      const totalBuy = custPurchases.reduce((sum, p) => sum + owedAmount(p), 0) + (c.carriedOverBalance || 0);
       const totalPay = custPayments.reduce((sum, p) => sum + p.amountPaid, 0);
       return {
         name: c.fullName,

@@ -1,5 +1,5 @@
 // Installment schedules shared by SPayLater and Lending (presentation + payment ticking).
-import type { Purchase, Loan } from "./types";
+import type { Purchase, Payment, Loan } from "./types";
 
 export const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 export const monthKey = (d: string | Date) => typeof d === "string" ? d.slice(0, 7) : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -38,6 +38,33 @@ export const purchaseSchedule = (p: Purchase): ScheduleRow[] => {
     paid: i in map,
     paymentId: map[i],
   }));
+};
+
+// Marks a month the customer paid before it was tracked here. It lowers what is owed
+// but is not a payment, so it never shows up in collections or payment logs.
+export const OLD_PAID = "old";
+// What the customer owes for a purchase before payments: the total minus months paid before.
+export const owedAmount = (p: Purchase) =>
+  r2(p.totalAmount - purchaseSchedule(p).filter(r => r.paymentId === OLD_PAID).reduce((s, r) => s + r.amount, 0));
+export const unpaidRows = (p: Purchase) => purchaseSchedule(p).filter(r => !r.paid && r.due);
+
+export interface Statement { items: { title: string; detail: string; amount: number }[]; monthDue: number }
+// What one customer has to pay for one month, never more than the whole unpaid balance.
+export const monthStatement = (purchases: Purchase[], payments: Payment[], carriedOver: number, remaining: number, month: string): Statement => {
+  const items: Statement["items"] = purchases.flatMap(p => {
+    const rows = purchaseSchedule(p);
+    return rows.filter(r => !r.paid && monthKey(r.due) === month)
+      .map(r => ({ title: p.itemName, detail: rows.length > 1 ? `Month ${r.index + 1} of ${rows.length}` : "", amount: r.amount }));
+  });
+  // Payments not tied to a ticked month go to the previous balance first.
+  const linked = new Set(purchases.flatMap(p => Object.values(p.paidMonths || {})));
+  const unlinked = payments.filter(py => !linked.has(py.id)).reduce((s, py) => s + py.amountPaid, 0);
+  const previous = r2(Math.max(0, carriedOver - unlinked));
+  if (previous > 0) items.push({ title: "Previous balance", detail: "", amount: previous });
+  const sum = r2(items.reduce((s, i) => s + i.amount, 0));
+  const monthDue = r2(Math.min(sum, remaining));
+  if (monthDue < sum) items.push({ title: "Payments already received", detail: "", amount: r2(monthDue - sum) });
+  return { items, monthDue };
 };
 
 // Lending-solver math: monthly rate (%), flat or reducing balance.

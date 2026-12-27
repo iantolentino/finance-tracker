@@ -7,6 +7,7 @@ import {
   readDb, writeDb, writeDbBatch, listBackups, readBackup, writeBackup, deleteBackup,
   runWithAccount, findAccountByUsername, findAccountById, updateAccountPassword, updateAccountDisplayName
 } from "./postgresStore.js";
+import { owedAmount, unpaidRows, OLD_PAID } from "../src/schedule.js";
 
 export const app = express();
 
@@ -331,7 +332,7 @@ app.post("/api/billing-cycles/complete", verifyToken, h(async (req, res) => {
     const customerPurchases = purchases.filter((p: any) => p.customerId === c.id && p.billingCycle === activeCycle);
     const customerPayments = payments.filter((p: any) => p.customerId === c.id && p.billingCycle === activeCycle);
 
-    const totalPurchases = customerPurchases.reduce((sum: number, p: any) => sum + p.totalAmount, 0);
+    const totalPurchases = customerPurchases.reduce((sum: number, p: any) => sum + owedAmount(p), 0);
     const totalPayments = customerPayments.reduce((sum: number, p: any) => sum + p.amountPaid, 0);
     const remainingBalance = totalPurchases - totalPayments;
 
@@ -455,6 +456,9 @@ app.post("/api/purchases", verifyToken, h(async (req, res) => {
     readDb("billing_cycles.json", defaultBillingCycles())
   ]);
 
+  const months = parseInt(req.body.installmentMonths, 10) || 0;
+  const paidBefore = Math.max(0, Math.min(months - 1, parseInt(req.body.monthsPaidBefore, 10) || 0));
+
   const newPurchase = {
     id: "purch-" + Date.now(),
     customerId: req.body.customerId,
@@ -465,7 +469,12 @@ app.post("/api/purchases", verifyToken, h(async (req, res) => {
     originalCost: parseFloat(req.body.originalCost) || 0,
     totalAmount: parseFloat(req.body.totalAmount) || 0,
     dueDate: req.body.dueDate || "",
-    installmentMonths: parseInt(req.body.installmentMonths, 10) || 0,
+    installmentMonths: months,
+    ...(paidBefore > 0 && {
+      installmentsPaid: paidBefore,
+      paidMonths: Object.fromEntries(Array.from({ length: paidBefore }, (_, i) => [i, OLD_PAID]))
+    }),
+    priceNote: String(req.body.priceNote || ""),
     remarks: req.body.remarks || "",
     billingCycle: billingCycleData.activeCycle
   };
@@ -606,15 +615,16 @@ const updateCustomerStatus = async (customerId: string): Promise<any> => {
   const custPurchases = purchases.filter((p: any) => p.customerId === customerId && p.billingCycle === cycle);
   const custPayments = payments.filter((p: any) => p.customerId === customerId && p.billingCycle === cycle);
 
-  const totalPurchases = custPurchases.reduce((sum: number, p: any) => sum + p.totalAmount, 0) + (customer.carriedOverBalance || 0);
+  const totalPurchases = custPurchases.reduce((sum: number, p: any) => sum + owedAmount(p), 0) + (customer.carriedOverBalance || 0);
   const totalPayments = custPayments.reduce((sum: number, p: any) => sum + p.amountPaid, 0);
 
   const remaining = totalPurchases - totalPayments;
+  const today = new Date().toISOString().split("T")[0];
 
   if (remaining <= 0) {
     customers[custIndex].status = "Fully Paid";
   } else {
-    const isOverdue = custPurchases.some((p: any) => p.dueDate && new Date(p.dueDate).getTime() < Date.now());
+    const isOverdue = custPurchases.some((p: any) => p.dueDate && unpaidRows(p).some(r => r.due < today));
     customers[custIndex].status = isOverdue ? "Overdue" : "Active";
   }
 

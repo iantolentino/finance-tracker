@@ -1199,12 +1199,26 @@ export default function SPayLater({
                   )}
               </div>
 
-              <div>
+              <div className="grid grid-cols-2 gap-3 items-end">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">Original Price (PHP)</label>
+                  <input
+                    type="number"
+                    min={0}
+                    step="any"
+                    value={purchaseModal.originalCost || ""}
+                    inputMode="decimal"
+                    placeholder="0.00"
+                    onChange={(e) => setPurchaseModal({ ...purchaseModal, originalCost: Number(e.target.value) })}
+                    className="w-full text-xs p-2.5 rounded-xl border border-slate-200 focus:outline-none focus:ring-1 focus:ring-brand-500 bg-slate-50/50"
+                  />
+                </div>
                 <div>
                   <label className="block text-xs font-semibold text-slate-600 mb-1">Total Due Amount (PHP) *</label>
                   <input
                     type="number"
                     min={1}
+                    step="any"
                     required
                     value={purchaseModal.totalAmount || ""}
                     inputMode="decimal"

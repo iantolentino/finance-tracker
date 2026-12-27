@@ -245,13 +245,16 @@ export default function SPayLater({
     return computedCustomers.map(c => {
       const own = purchases.filter(p => p.customerId === c.id && p.billingCycle === activeCycle);
       const rows = own.flatMap(p => (scheduleByPurchase[p.id] || []).filter(r => monthKey(r.due) === viewMonth).map(r => ({ purchase: p, row: r })));
-      const monthPaid = rows.filter(x => x.row.paid).reduce((s, x) => s + x.row.amount, 0);
-      const monthUnpaid = rows.filter(x => !x.row.paid).reduce((s, x) => s + x.row.amount, 0);
-      const overdue = rows.some(x => !x.row.paid && x.row.due < today);
-      const monthStatus = rows.length > 0 && monthUnpaid === 0 ? "Fully Paid" : overdue ? "Overdue" : "Active";
+      // Same figure as the SOA. A previous balance stays due from the current month on, until paid.
+      const carried = viewMonth >= monthKey(today) ? c.carriedOverBalance || 0 : 0;
+      const monthUnpaid = monthStatement(own, payments.filter(py => py.customerId === c.id && py.billingCycle === activeCycle), carried, c.remainingBalance, viewMonth).monthDue;
+      const monthTotal = rows.reduce((s, x) => s + x.row.amount, 0);
+      const monthPaid = Math.max(rows.filter(x => x.row.paid).reduce((s, x) => s + x.row.amount, 0), Math.round((monthTotal - monthUnpaid) * 100) / 100);
+      const overdue = monthUnpaid > 0 && rows.some(x => !x.row.paid && x.row.due < today);
+      const monthStatus = monthUnpaid > 0 ? (overdue ? "Overdue" : "Active") : rows.length > 0 ? "Fully Paid" : "Nothing due";
       return { ...c, monthRows: rows, monthPaid, monthUnpaid, monthStatus, hasPurchases: own.length > 0 };
-    }).filter(c => c.monthRows.length > 0 || !c.hasPurchases);
-  }, [computedCustomers, purchases, activeCycle, scheduleByPurchase, viewMonth]);
+    }).filter(c => c.monthRows.length > 0 || c.monthUnpaid > 0 || !c.hasPurchases);
+  }, [computedCustomers, purchases, payments, activeCycle, scheduleByPurchase, viewMonth]);
 
   // Open on this month; if everything this month is paid, jump to the next month that still has dues.
   useEffect(() => {
@@ -357,6 +360,13 @@ export default function SPayLater({
     selectedCustomerInfo.carriedOverBalance || 0, selectedCustomerInfo.remainingBalance, viewMonth
   ), [selectedCustomerInfo, viewMonth]);
 
+  // Everyone's dues for the month being viewed (not affected by search or filter).
+  const monthTotals = useMemo(() => {
+    const paid = monthCustomers.reduce((s, c) => s + c.monthPaid, 0);
+    const unpaid = monthCustomers.reduce((s, c) => s + c.monthUnpaid, 0);
+    return { due: paid + unpaid, paid, unpaid };
+  }, [monthCustomers]);
+
   // Total receivables summary for the list
   const activeTotals = useMemo(() => {
     const totalPurchases = computedCustomers.reduce((sum, c) => sum + c.totalPurchases, 0);
@@ -384,6 +394,7 @@ export default function SPayLater({
         await onEditCustomer(customerModal.editId, payload);
       } else {
         await onAddCustomer(payload);
+        setStatusFilter("All"); // a new customer has nothing due yet, so only "All" lists them
       }
       setCustomerModal({ open: false, fullName: "", contactNumber: "", messengerLink: "", notes: "", carriedOverBalance: 0 });
     } catch (err) {
@@ -1183,7 +1194,22 @@ export default function SPayLater({
       {summaryOpen && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setSummaryOpen(false)}>
           <div className="bg-white dark:bg-slate-900 rounded-2xl p-5 w-full max-w-sm" onClick={(e) => e.stopPropagation()}>
-            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Cycle Summary Metrics</h4>
+            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Month Summary · {monthLabel(viewMonth)}</h4>
+            <div className="space-y-2 text-xs pb-4 mb-4 border-b border-slate-100 dark:border-white/10">
+              <div className="flex justify-between">
+                <span className="text-slate-500">Due this month:</span>
+                <span className="font-semibold text-slate-900">{formatCurrency(monthTotals.due)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-slate-500">Paid:</span>
+                <span className="font-semibold text-emerald-600">{formatCurrency(monthTotals.paid)}</span>
+              </div>
+              <div className="flex justify-between font-bold">
+                <span className="text-slate-700">Unpaid:</span>
+                <span className="text-orange-600">{formatCurrency(monthTotals.unpaid)}</span>
+              </div>
+            </div>
+            <h4 className="text-xs font-bold text-slate-700 uppercase tracking-wider mb-2">Cycle Summary Metrics · {activeCycle}</h4>
             <div className="space-y-1.5 text-xs">
               <div className="flex justify-between text-slate-600">
                 <span>Total Receivables:</span>

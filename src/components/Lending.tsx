@@ -14,16 +14,14 @@ import {
   AlertTriangle,
   X,
   TrendingUp,
-  Printer,
   ChevronRight,
-  Calculator,
-  Download
+  Calculator
 } from "lucide-react";
-import html2canvas from "html2canvas-pro";
 import { Loan, LoanPayment, SystemSettings } from "../types";
 import { confirmDialog, notify } from "../dialogs";
 import MonthPicker from "./MonthPicker";
-import { solveLoan, loanSchedule, paidMap, addMonthsISO, todayStr, ScheduleRow } from "../schedule";
+import SoaModal from "./SoaModal";
+import { solveLoan, loanSchedule, loanStatement, monthKey, monthLabel, paidMap, addMonthsISO, todayStr, ScheduleRow } from "../schedule";
 
 interface LendingProps {
   loans: Loan[];
@@ -148,88 +146,10 @@ export default function Lending({
     return computedLoans.find(l => l.id === selectedLoanId) || null;
   }, [selectedLoanId, computedLoans]);
 
-  // Save the loan statement as a PNG image (for sending via Messenger/Viber
-  // etc.). Captures the full scrollHeight of the statement, not just what's
-  // currently visible.
-  const receiptRef = useRef<HTMLDivElement>(null);
-  const [isSavingImage, setIsSavingImage] = useState(false);
-  const handleSaveAsImage = async () => {
-    if (!receiptRef.current) return;
-    setIsSavingImage(true);
-
-    // A printed statement should always look the same (black text on white)
-    // regardless of whether the app is currently in dark mode. Toggling
-    // .dark off the live <html> (same code path the working theme switch
-    // already uses) rather than only inside html2canvas's cloned document
-    // avoids a class-recalculation race that can otherwise leave the
-    // capture blank.
-    const wasDark = document.documentElement.classList.contains("dark");
-    if (wasDark) document.documentElement.classList.remove("dark");
-
-    try {
-      await document.fonts.ready;
-      await new Promise(requestAnimationFrame);
-
-      const node = receiptRef.current;
-      const isIOS = /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-      const isMobile = isIOS || /Android/.test(navigator.userAgent);
-      const canvas = await html2canvas(node, {
-        // iOS Safari specifically has a tighter canvas memory ceiling than
-        // desktop or Android Chrome - only cap resolution there, not on
-        // Android (which doesn't have this limit and was getting an
-        // unnecessarily blurry capture from being lumped in as "mobile").
-        scale: isIOS ? 1 : 2,
-        backgroundColor: "#ffffff",
-        useCORS: true,
-        imageTimeout: 0,
-        height: node.scrollHeight,
-        windowHeight: node.scrollHeight
-      });
-
-      const filename = `Loan-Statement-${(selectedLoanInfo?.borrowerName || "statement").replace(/\s+/g, "-")}-${new Date().toISOString().split("T")[0]}.png`;
-      const blob: Blob | null = await new Promise(resolve => canvas.toBlob(resolve, "image/png"));
-      if (!blob) throw new Error("Canvas produced no image data");
-
-      // The blank-on-iOS failure doesn't throw - it "succeeds" with an
-      // empty image - so a normal try/catch gives no signal. Only the
-      // canvas dimensions are a reliable "did this actually fail" check;
-      // file size is NOT (a sparse statement with no payments logged is
-      // legitimately a small, mostly-white PNG - a byte-size threshold here
-      // was flagging real, correct output as broken).
-      console.log("Save as Image diagnostics:", { canvasWidth: canvas.width, canvasHeight: canvas.height, blobSize: blob.size, nodeScrollHeight: node.scrollHeight, isMobile });
-      if (canvas.width === 0 || canvas.height === 0) {
-        notify(`Image came out empty (canvas ${canvas.width}x${canvas.height}). Please screenshot this message and send it - it'll help pin down the exact cause.`, "error");
-        return;
-      }
-
-      const file = new File([blob], filename, { type: "image/png" });
-
-      // Desktop browsers (Windows Edge/Chrome included) also implement
-      // navigator.share for files - but on desktop that opens the OS share
-      // flyout instead of just saving, which isn't what "Save as Image"
-      // should do there. Only use the share sheet on actual mobile devices;
-      // desktop always gets a normal file download to Downloads.
-      if (isMobile && typeof navigator.share === "function" && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] })) {
-        await navigator.share({ files: [file], title: filename });
-      } else {
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.download = filename;
-        link.href = url;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-      }
-    } catch (err: any) {
-      if (err?.name === "AbortError") return; // user cancelled the share sheet
-      console.error("Save as Image failed:", err);
-      notify("Failed to generate image. Please try Print instead.", "error");
-    } finally {
-      if (wasDark) document.documentElement.classList.add("dark");
-      setIsSavingImage(false);
-    }
-  };
+  const loanSoa = useMemo(
+    () => selectedLoanInfo && loanStatement(selectedLoanInfo, selectedLoanInfo.remainingBalance, monthKey(new Date())),
+    [selectedLoanInfo]
+  );
 
   // Metric summaries for the Lending Dashboard Sidebar
   const lendingTotals = useMemo(() => {
@@ -482,7 +402,7 @@ export default function Lending({
                   </div>
 
                   <div className="flex gap-1.5 shrink-0">
-                    <button onClick={() => setReceiptModalOpen(true)} className="ios-icon-btn" title="Loan Agreement / SOA" aria-label="Loan Agreement / SOA">
+                    <button onClick={() => setReceiptModalOpen(true)} className="ios-icon-btn" title="SOA" aria-label="SOA">
                       <FileText className="w-[18px] h-[18px]" />
                     </button>
                     <button
@@ -937,162 +857,20 @@ export default function Lending({
         </div>
       )}
 
-      {/* 3. Receipt & Agreement Statement Overlay */}
-      {receiptModalOpen && selectedLoanInfo && (
-        <div className="print-area fixed inset-0 bg-slate-900/40 z-50 flex items-center justify-center p-4 overflow-y-auto print:block print:bg-white print:p-0 print:absolute print:inset-0">
-          <div className="bg-white dark:bg-slate-900 rounded-2xl w-full max-w-2xl overflow-hidden shadow-2xl animate-in fade-in zoom-in print:block print:shadow-none print:rounded-none print:w-full print:overflow-visible">
-            {/* Header control bar */}
-            <div className="p-4 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between print:hidden">
-              <h4 className="font-bold text-slate-900 dark:text-white flex items-center gap-2 text-sm">
-                <Printer className="w-4 h-4 text-slate-500 dark:text-slate-400" />
-                Loan Agreement & Statement Of Account
-              </h4>
-              <div className="flex items-center gap-2">
-                <button
-                  onClick={() => window.print()}
-                  className="inline-flex items-center justify-center px-3 py-1.5 text-xs font-semibold text-white bg-slate-900 hover:bg-slate-800 rounded-xl transition"
-                >
-                  <Printer className="w-3.5 h-3.5 mr-1" />
-                  Print Statement
-                </button>
-                <button
-                  onClick={handleSaveAsImage}
-                  disabled={isSavingImage}
-                  className="inline-flex items-center justify-center px-3 py-1.5 text-xs font-semibold text-white bg-brand-600 hover:bg-brand-700 disabled:opacity-50 rounded-xl transition"
-                >
-                  <Download className="w-3.5 h-3.5 mr-1" />
-                  {isSavingImage ? "Saving..." : "Save as Image"}
-                </button>
-                <button
-                  onClick={() => setReceiptModalOpen(false)}
-                  className="p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg"
-                >
-                  <X className="w-4 h-4 text-slate-400 dark:text-slate-500" />
-                </button>
-              </div>
-            </div>
-
-            {/* Statement of Loan Sheet */}
-            <div ref={receiptRef} className="p-8 space-y-6 text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-900 print:p-0">
-              <div className="flex justify-between items-start border-b border-slate-100 dark:border-slate-800 pb-4">
-                <div>
-                  <h1 className="text-lg font-extrabold text-brand-600 uppercase tracking-tight">
-                    {settings.personalBusinessName || "Personal Finance System"}
-                  </h1>
-                  <span className="text-[10px] text-slate-400 dark:text-slate-500 font-medium block mt-0.5">Cash Lending Ledger & Agreement</span>
-                </div>
-                <div className="text-right">
-                  <span className="text-xs font-bold text-slate-900 dark:text-white uppercase block">Statement of Loan Account</span>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400 block mt-0.5">Agreement Reference: {selectedLoanInfo.id.substring(5, 12).toUpperCase()}</span>
-                  <span className="text-[10px] text-slate-500 dark:text-slate-400 block">Date: {new Date().toLocaleDateString()}</span>
-                </div>
-              </div>
-
-              {/* Parties info */}
-              <div className="grid grid-cols-2 gap-4 text-xs">
-                <div className="space-y-1 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-800 print:bg-white print:border-none print:p-0 print:break-inside-avoid">
-                  <span className="text-[9px] uppercase font-bold text-slate-400 dark:text-slate-500 block">Lender:</span>
-                  <h3 className="font-bold text-slate-900 dark:text-white">{displayName}</h3>
-                </div>
-                <div className="space-y-1 p-3 bg-slate-50 dark:bg-slate-800/50 rounded-xl border border-slate-100 dark:border-slate-800 print:bg-white print:border-none print:p-0 print:break-inside-avoid">
-                  <span className="text-[9px] uppercase font-bold text-slate-400 dark:text-slate-500 block">Borrower / Payee:</span>
-                  <h3 className="font-bold text-slate-900 dark:text-white">{selectedLoanInfo.borrowerName}</h3>
-                  {selectedLoanInfo.contactNumber && <p className="text-slate-500 dark:text-slate-400">Phone: {selectedLoanInfo.contactNumber}</p>}
-                  {selectedLoanInfo.address && <p className="text-slate-500 dark:text-slate-400">Address: {selectedLoanInfo.address}</p>}
-                </div>
-              </div>
-
-              {/* Loan parameters */}
-              <div className="space-y-2">
-                <h4 className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500 tracking-wider">Lending Terms Sheet</h4>
-                <div className="overflow-x-auto print:overflow-visible">
-                <table className="w-full text-xs text-left border-collapse">
-                  <thead>
-                    <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 font-medium bg-slate-50/50 dark:bg-slate-800/50 print:bg-transparent">
-                      <th className="py-2 px-1">Principal Amount</th>
-                      <th className="py-2">Interest Agreement</th>
-                      <th className="py-2">Repayment Schedule</th>
-                      <th className="py-2 text-right px-1">Gross Due</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr className="print:break-inside-avoid">
-                      <td className="py-3 px-1 text-slate-900 dark:text-white font-bold">{formatCurrency(selectedLoanInfo.principalAmount)}</td>
-                      <td className="py-3 text-slate-600 dark:text-slate-400">
-                        {selectedLoanInfo.interestType === "Percentage" 
-                          ? `${selectedLoanInfo.interestValue}% Rate (+${formatCurrency(selectedLoanInfo.interestAmount)})`
-                          : `Fixed PHP Surcharge (+${formatCurrency(selectedLoanInfo.interestAmount)})`}
-                      </td>
-                      <td className="py-3 text-slate-600 dark:text-slate-400">{selectedLoanInfo.paymentSchedule}</td>
-                      <td className="py-3 text-right font-extrabold text-slate-950 dark:text-white px-1">{formatCurrency(selectedLoanInfo.totalDue)}</td>
-                    </tr>
-                  </tbody>
-                </table>
-                </div>
-              </div>
-
-              {/* Payment histories */}
-              <div className="space-y-2">
-                <h4 className="text-[10px] uppercase font-bold text-slate-400 dark:text-slate-500 tracking-wider">Repayment installment Ledgers</h4>
-                {selectedLoanInfo.payments.length === 0 ? (
-                  <p className="text-xs text-slate-400 dark:text-slate-500 italic">No repayments logged on this ledger.</p>
-                ) : (
-                  <div className="overflow-x-auto print:overflow-visible">
-                  <table className="w-full text-xs text-left border-collapse">
-                    <thead>
-                      <tr className="border-b border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 font-medium bg-slate-50/50 dark:bg-slate-800/50 print:bg-transparent">
-                        <th className="py-1.5 px-1">Date Paid</th>
-                        <th className="py-1.5">Method</th>
-                        <th className="py-1.5">Remarks / References</th>
-                        <th className="py-1.5 text-right px-1">Amount Paid</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                      {selectedLoanInfo.payments.map((py) => (
-                        <tr key={py.id} className="print:break-inside-avoid">
-                          <td className="py-2 px-1 text-slate-600 dark:text-slate-400">{py.paymentDate}</td>
-                          <td className="py-2 text-slate-700 dark:text-slate-300">{py.paymentMethod}</td>
-                          <td className="py-2 text-slate-400 dark:text-slate-500">{py.notes || "—"}</td>
-                          <td className="py-2 text-right font-bold text-emerald-600 px-1">{formatCurrency(py.amountPaid)}</td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                  </div>
-                )}
-              </div>
-
-              {/* Layout Totals */}
-              <div className="border-t border-slate-200 dark:border-slate-700 pt-4 flex flex-col items-end text-xs space-y-1.5 print:break-inside-avoid">
-                <div className="flex justify-between w-64 text-slate-500 dark:text-slate-400">
-                  <span>Gross Principal + Interest Due:</span>
-                  <span className="font-semibold text-slate-800 dark:text-slate-200">{formatCurrency(selectedLoanInfo.totalDue)}</span>
-                </div>
-                <div className="flex justify-between w-64 text-slate-500 dark:text-slate-400">
-                  <span>Less Total Installments Collected:</span>
-                  <span className="font-semibold text-emerald-600">-{formatCurrency(selectedLoanInfo.totalPaid)}</span>
-                </div>
-                <div className="h-px bg-slate-200 w-64 my-1" />
-                <div className="flex justify-between w-64 text-sm font-extrabold text-slate-900 dark:text-white bg-brand-50/50 dark:bg-brand-950/20 p-2 rounded-lg print:bg-transparent print:p-0">
-                  <span>Net Outstanding Balance:</span>
-                  <span className="text-brand-600">{formatCurrency(selectedLoanInfo.remainingBalance)}</span>
-                </div>
-              </div>
-
-              {/* Signatures */}
-              <div className="grid grid-cols-2 gap-12 pt-12 text-center text-[10px] text-slate-400 dark:text-slate-500 print:break-inside-avoid">
-                <div className="border-t border-dashed border-slate-200 dark:border-slate-700 pt-2">
-                  {displayName} <br />
-                  <span className="font-medium text-slate-300 dark:text-slate-600">Lender Signature / Date</span>
-                </div>
-                <div className="border-t border-dashed border-slate-200 dark:border-slate-700 pt-2">
-                  {selectedLoanInfo.borrowerName} <br />
-                  <span className="font-medium text-slate-300 dark:text-slate-600">Borrower Signature / Date</span>
-                </div>
-              </div>
-            </div>
-          </div>
-        </div>
+      {/* 3. SOA */}
+      {receiptModalOpen && selectedLoanInfo && loanSoa && (
+        <SoaModal
+          name={selectedLoanInfo.borrowerName}
+          paid={selectedLoanInfo.totalPaid}
+          due={loanSoa.due}
+          dueLabel={loanSoa.isNext ? "Next payment" : "Balance this month"}
+          unpaid={selectedLoanInfo.remainingBalance}
+          heading={`To pay for ${monthLabel(loanSoa.month)}`}
+          items={loanSoa.items}
+          emptyText="Fully paid."
+          formatCurrency={formatCurrency}
+          onClose={() => setReceiptModalOpen(false)}
+        />
       )}
       {summaryOpen && (
         <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4" onClick={() => setSummaryOpen(false)}>

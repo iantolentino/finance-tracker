@@ -48,7 +48,8 @@ export const owedAmount = (p: Purchase) =>
   r2(p.totalAmount - purchaseSchedule(p).filter(r => r.paymentId === OLD_PAID).reduce((s, r) => s + r.amount, 0));
 export const unpaidRows = (p: Purchase) => purchaseSchedule(p).filter(r => !r.paid && r.due);
 
-export interface Statement { items: { title: string; detail: string; amount: number }[]; monthDue: number }
+export interface StatementItem { title: string; detail: string; amount: number }
+export interface Statement { items: StatementItem[]; monthDue: number }
 // What one customer has to pay for one month, never more than the whole unpaid balance.
 export const monthStatement = (purchases: Purchase[], payments: Payment[], carriedOver: number, remaining: number, month: string): Statement => {
   const items: Statement["items"] = purchases.flatMap(p => {
@@ -104,4 +105,33 @@ export const loanSchedule = (l: Loan, totalDue: number): ScheduleRow[] => {
   }
   // Older single-due loans: one row for the whole balance.
   return [{ index: 0, due: l.dueDate || l.loanDate, amount: totalDue, paid: 0 in map, paymentId: map[0] }];
+};
+
+// What a borrower has to pay now: every unpaid month up to `month`, or the next one if none is due yet.
+export const loanStatement = (l: Loan, remaining: number, month: string) => {
+  if (remaining <= 0) return { items: [] as StatementItem[], due: 0, month, isNext: false };
+  const all = loanSchedule(l, remaining);
+  // Payments not tied to a ticked month pay the oldest unpaid months first.
+  // Single-due loans use the remaining balance, which already has them deducted.
+  const linked = new Set(Object.values(l.paidMonths || {}));
+  let extra = l.termMonths ? l.payments.filter(p => !linked.has(p.id)).reduce((s, p) => s + p.amountPaid, 0) : 0;
+  const open = all.filter(r => !r.paid || !l.termMonths).map(r => {
+    const used = Math.min(extra, r.amount);
+    extra = r2(extra - used);
+    return { ...r, amount: r2(r.amount - used) };
+  }).filter(r => r.amount > 0);
+  const dueNow = open.filter(r => monthKey(r.due) <= month);
+  const isNext = dueNow.length === 0;
+  const rows = isNext ? open.slice(0, 1) : dueNow;
+  const items = rows.map(r => ({
+    title: monthLabel(monthKey(r.due)),
+    detail: `${all.length > 1 ? `Month ${r.index + 1} of ${all.length} · ` : ""}Due ${r.due}`,
+    amount: r.amount
+  }));
+  return {
+    items,
+    due: r2(Math.min(remaining, items.reduce((s, i) => s + i.amount, 0))),
+    month: isNext && rows[0] ? monthKey(rows[0].due) : month,
+    isNext
+  };
 };

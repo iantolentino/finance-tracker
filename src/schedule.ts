@@ -107,10 +107,15 @@ export const loanSchedule = (l: Loan, totalDue: number): ScheduleRow[] => {
   return [{ index: 0, due: l.dueDate || l.loanDate, amount: totalDue, paid: 0 in map, paymentId: map[0] }];
 };
 
+export interface StatementMonth { title: string; amount: number; status: "Paid" | "Partly paid" | "Unpaid" }
+
 // What a borrower has to pay now: every unpaid month up to `month`, or the next one if none is due yet.
 export const loanStatement = (l: Loan, remaining: number, month: string) => {
-  if (remaining <= 0) return { items: [] as StatementItem[], due: 0, month, isNext: false };
   const all = loanSchedule(l, remaining);
+  // Single-due loans have no months to list.
+  const listMonths = (statusOf: (r: ScheduleRow) => StatementMonth["status"]): StatementMonth[] =>
+    all.length > 1 ? all.map(r => ({ title: monthLabel(monthKey(r.due)), amount: r.amount, status: statusOf(r) })) : [];
+  if (remaining <= 0) return { items: [] as StatementItem[], months: listMonths(() => "Paid"), due: 0, month, isNext: false };
   // Payments not tied to a ticked month pay the oldest unpaid months first.
   // Single-due loans use the remaining balance, which already has them deducted.
   const linked = new Set(Object.values(l.paidMonths || {}));
@@ -130,6 +135,10 @@ export const loanStatement = (l: Loan, remaining: number, month: string) => {
   }));
   return {
     items,
+    months: listMonths(r => {
+      const left = open.find(o => o.index === r.index);
+      return !left ? "Paid" : left.amount < r.amount ? "Partly paid" : "Unpaid";
+    }),
     due: r2(Math.min(remaining, items.reduce((s, i) => s + i.amount, 0))),
     month: isNext && rows[0] ? monthKey(rows[0].due) : month,
     isNext

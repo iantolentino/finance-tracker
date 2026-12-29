@@ -1,7 +1,7 @@
 import React, { useState } from "react";
 import { Share, Download, X } from "lucide-react";
 import { notify } from "../dialogs";
-import type { StatementItem } from "../schedule";
+import type { StatementItem, StatementMonth } from "../schedule";
 
 interface SoaModalProps {
   name: string;
@@ -11,13 +11,16 @@ interface SoaModalProps {
   unpaid: number;
   heading: string;
   items: StatementItem[];
+  months?: StatementMonth[]; // every month with its status (loans)
   emptyText: string;
   formatCurrency: (amount: number) => string;
   onClose: () => void;
 }
 
+const STATUS_COLOR = { "Paid": "#1b7f3b", "Partly paid": "#8a5a00", "Unpaid": "#b3261e" };
+
 // Statement of account shared by SPayLater and Loans: on-screen sheet plus the same thing as a PNG.
-export default function SoaModal({ name, paid, due, dueLabel, unpaid, heading, items, emptyText, formatCurrency, onClose }: SoaModalProps) {
+export default function SoaModal({ name, paid, due, dueLabel, unpaid, heading, items, months = [], emptyText, formatCurrency, onClose }: SoaModalProps) {
   const [isSavingImage, setIsSavingImage] = useState(false);
 
   // Drawn directly from the data: capturing the page can silently produce a blank
@@ -131,6 +134,17 @@ export default function SoaModal({ name, paid, due, dueLabel, unpaid, heading, i
         rule(y + 10);
         y += 30;
       }
+      if (months.length > 0) {
+        y += 20;
+        section("Monthly payments");
+        for (const m of months) {
+          textLine(m.title, pad, y + 24, '24px "Spectral", serif', ink);
+          textLine(currency(m.amount), width - pad - 170, y + 24, '700 24px "Spectral", serif', ink, "right");
+          textLine(m.status, width - pad, y + 24, '700 22px "Spectral", serif', STATUS_COLOR[m.status], "right");
+          rule(y + 42);
+          y += 56;
+        }
+      }
       y += 20;
 
       const canvas = document.createElement("canvas");
@@ -222,6 +236,18 @@ export default function SoaModal({ name, paid, due, dueLabel, unpaid, heading, i
             ))}
             {items.length === 0 && <p className="soa-muted text-[13px]">{emptyText}</p>}
           </div>
+          {months.length > 0 && (
+            <div className="space-y-1">
+              <h3 className="soa-muted text-[12px] font-semibold uppercase tracking-wide">Monthly payments</h3>
+              {months.map((m, i) => (
+                <div key={i} className="soa-rule flex items-center gap-3 py-2 text-[15px]">
+                  <span className="flex-1">{m.title}</span>
+                  <span className="font-semibold tabular-nums whitespace-nowrap">{formatCurrency(m.amount)}</span>
+                  <span className="w-20 text-right text-[13px] font-semibold whitespace-nowrap" style={{ color: STATUS_COLOR[m.status] }}>{m.status}</span>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     </div>

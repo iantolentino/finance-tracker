@@ -867,6 +867,7 @@ export default function Lending({
           unpaid={selectedLoanInfo.remainingBalance}
           heading={`To pay for ${monthLabel(loanSoa.month)}`}
           items={loanSoa.items}
+          months={loanSoa.months}
           emptyText="Fully paid."
           formatCurrency={formatCurrency}
           onClose={() => setReceiptModalOpen(false)}

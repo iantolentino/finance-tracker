@@ -15,7 +15,7 @@ A full-stack personal finance application for tracking **SPayLater** customer ba
    - Track partial payments and auto-computed loan status.
 
 3. **Monthly Budget Tracker**
-   - Configure salary/additional income per billing cycle.
+   - Configure salary/additional income per billing cycle. 
    - Create spending allocations, log expenses against them, roll over a budget layout from a previous month.
 
 4. **Dynamic Reports**
